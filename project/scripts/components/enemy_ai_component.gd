@@ -23,6 +23,13 @@ enum AIDecision {CHASE, ATTACK, IDLE}
 ## Alvo definido por quem spawnou (spawner), antes de entrar na árvore.
 var forced_target: Node2D
 
+## Rota de sala em sala na dungeon procedural (centros das salas até
+## a sala do alvo), definida/atualizada pelo ExpeditionManager. Sem
+## isto o inimigo perseguiria em linha reta e ficaria preso na parede
+## entre salas — não é pathfinding completo, só o grafo de salas do
+## gerador. Vazia no modo manual (arena fixa, linha reta basta).
+var route_points: Array[Vector2] = []
+
 var is_aiming = false
 
 var last_direction: Vector2 = Vector2.DOWN
@@ -69,11 +76,24 @@ func process():
 				best = node
 		target = best
 	if target:
-		last_direction = (target.global_position - body.global_position).normalized()
-		if body.global_position.distance_to(target.global_position) > attack_distance:
+		# Consome pontos da rota já alcançados.
+		while route_points.size() > 1 \
+				and body.global_position.distance_to(route_points[0]) < 30.0:
+			route_points.pop_front()
+		var dist_to_target := body.global_position.distance_to(
+			target.global_position)
+		# Só ataca com linha de visão: sem isto o inimigo de arco
+		# atiraria na parede da sala vizinha em vez de vir pelo corredor.
+		if dist_to_target > attack_distance or not _has_line_of_sight():
 			last_decision = AIDecision.CHASE
+			var move_goal := target.global_position
+			if route_points.size() > 1:
+				move_goal = route_points[0]
+			last_direction = (move_goal - body.global_position).normalized()
 		else:
 			last_decision = AIDecision.ATTACK
+			last_direction = (target.global_position
+				- body.global_position).normalized()
 	else:
 		last_direction = Vector2.ZERO
 		last_decision = AIDecision.IDLE
@@ -85,6 +105,14 @@ func process():
 			timer.one_shot = true
 			timer.start()
 			
+func _has_line_of_sight() -> bool:
+	if body == null or target == null or not body.is_inside_tree():
+		return true
+	var query := PhysicsRayQueryParameters2D.create(
+		body.global_position, target.global_position, 1) # layer "Wall"
+	return body.get_world_2d().direct_space_state \
+		.intersect_ray(query).is_empty()
+
 func get_movement_vector() -> Vector2:
 	if last_decision == AIDecision.CHASE:
 		return last_direction

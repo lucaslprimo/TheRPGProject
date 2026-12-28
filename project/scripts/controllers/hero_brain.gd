@@ -55,6 +55,10 @@ const ACTION_LABELS := {
 @export var ranged_aim_time: float = 0.55
 @export var dodge_cooldown: float = 1.4
 @export var explore_bounds: float = 520.0
+## Pontos de exploração (centros das salas da dungeon procedural,
+## definidos pelo ExpeditionManager). Vazio = ponto aleatório no
+## quadrado de explore_bounds, como era na arena fixa.
+var explore_points: Array[Vector2] = []
 
 ## Fuga menos previsível (alvo fácil para quem atira): componente lateral
 ## senoidal somada à direção de afastamento durante recuar/recuperar.
@@ -484,9 +488,15 @@ func _execute(action: String, weapon: WeaponData, enemy_dist: float, item_dist: 
 				return
 			if _explore_timer <= 0.0 or body.global_position.distance_to(_explore_point) < 24.0:
 				_explore_timer = randf_range(3.0, 6.0)
-				_explore_point = Vector2(
-					randf_range(-explore_bounds, explore_bounds),
-					randf_range(-explore_bounds, explore_bounds))
+				if explore_points.is_empty():
+					_explore_point = Vector2(
+						randf_range(-explore_bounds, explore_bounds),
+						randf_range(-explore_bounds, explore_bounds))
+				else:
+					# Centro de sala: explorar a dungeon de verdade em
+					# vez de mirar num ponto dentro da parede.
+					_explore_point = explore_points[
+						randi_range(0, explore_points.size() - 1)]
 			_aim_pos = _explore_point
 			_desired_move = (_explore_point - body.global_position).normalized()
 

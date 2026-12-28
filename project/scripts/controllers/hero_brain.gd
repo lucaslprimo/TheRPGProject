@@ -56,9 +56,18 @@ const ACTION_LABELS := {
 @export var dodge_cooldown: float = 1.4
 @export var explore_bounds: float = 520.0
 ## Pontos de exploração (centros das salas da dungeon procedural,
-## definidos pelo ExpeditionManager). Vazio = ponto aleatório no
-## quadrado de explore_bounds, como era na arena fixa.
+## definidos pelo ExpeditionManager). Vazio = arena: o líder fica na
+## posição inicial (home_point) e o time mantém formação, sem vagar.
 var explore_points: Array[Vector2] = []
+## Coesão do time (28/12/2026): um líder designado explora; os
+## outros ocupam o slot de formação ao redor dele em vez de cada um
+## ir para uma sala diferente (era o "time perdido" na procedural).
+var is_leader: bool = false
+var home_point: Vector2 = Vector2.ZERO
+var has_home_point: bool = false
+## Slot de formação relativo ao líder (vem da classe).
+var formation_offset: Vector2 = Vector2.ZERO
+var _visited_explore: Dictionary = {}
 
 ## Fuga menos previsível (alvo fácil para quem atira): componente lateral
 ## senoidal somada à direção de afastamento durante recuar/recuperar.
@@ -143,6 +152,7 @@ func apply_class(p_class_id: int) -> void:
 	is_healer = p_class_id == SkinManager.SkinHumanoid.HEALER
 	var def := AdventurerClass.definition(p_class_id)
 	weights = (def["weights"] as Dictionary).duplicate()
+	formation_offset = def.get("formation_offset", Vector2.ZERO)
 	ranged_attack_range = def.get("ranged_attack_range", ranged_attack_range)
 	ranged_preferred_distance = def.get(
 		"ranged_preferred_distance", ranged_preferred_distance)
@@ -476,29 +486,54 @@ func _execute(action: String, weapon: WeaponData, enemy_dist: float, item_dist: 
 				_desired_move = Vector2.ZERO
 				interact.emit()
 		_:
-			# Sem inimigo: quem não é linha de frente acompanha o time
-			# (âncora = Warrior ou aliado mais perto) em vez de vagar
-			# sozinho para longe. Warrior explora e puxa o time.
-			var anchor := _team_anchor()
-			if anchor != null:
-				var to_anchor := anchor.global_position - body.global_position
-				_aim_pos = anchor.global_position
-				_desired_move = to_anchor.normalized() \
-					if to_anchor.length() > 85.0 else Vector2.ZERO
-				return
-			if _explore_timer <= 0.0 or body.global_position.distance_to(_explore_point) < 24.0:
-				_explore_timer = randf_range(3.0, 6.0)
-				if explore_points.is_empty():
-					_explore_point = Vector2(
-						randf_range(-explore_bounds, explore_bounds),
-						randf_range(-explore_bounds, explore_bounds))
-				else:
-					# Centro de sala: explorar a dungeon de verdade em
-					# vez de mirar num ponto dentro da parede.
-					_explore_point = explore_points[
-						randi_range(0, explore_points.size() - 1)]
-			_aim_pos = _explore_point
-			_desired_move = (_explore_point - body.global_position).normalized()
+			_execute_explore()
+
+## Sem inimigo: exploração em grupo. Quem não é líder ocupa o slot
+## de formação ao redor do líder (âncora) e para ao chegar — nada de
+## vagar sozinho. O líder, na procedural, vai para a sala não
+## visitada mais perto (exploração sistemática, sem sortear sala do
+## outro lado do mapa); na arena (sem explore_points), volta para a
+## posição inicial e aguarda as waves em formação.
+func _execute_explore() -> void:
+	var anchor := _team_anchor()
+	if anchor != null:
+		var slot := anchor.global_position + formation_offset
+		_aim_pos = anchor.global_position
+		var to_slot := slot - body.global_position
+		_desired_move = to_slot.normalized() if to_slot.length() > 26.0 \
+			else Vector2.ZERO
+		return
+	if explore_points.is_empty():
+		if has_home_point:
+			_aim_pos = home_point + Vector2.RIGHT * 120.0
+			var to_home := home_point - body.global_position
+			_desired_move = to_home.normalized() \
+				if to_home.length() > 30.0 else Vector2.ZERO
+		else:
+			_desired_move = Vector2.ZERO
+		return
+	# Líder na procedural: sala não visitada mais perto; ao chegar,
+	# marca visitada. Visitou todas: recomeça a ronda.
+	if _explore_point != Vector2.ZERO \
+			and body.global_position.distance_to(_explore_point) < 36.0:
+		_visited_explore[_explore_point] = true
+		_explore_point = Vector2.ZERO
+	if _explore_point == Vector2.ZERO:
+		var best := Vector2.ZERO
+		var best_dist := INF
+		for point in explore_points:
+			if _visited_explore.has(point):
+				continue
+			var dist := body.global_position.distance_squared_to(point)
+			if dist < best_dist:
+				best_dist = dist
+				best = point
+		if best == Vector2.ZERO:
+			_visited_explore.clear()
+			best = explore_points[0]
+		_explore_point = best
+	_aim_pos = _explore_point
+	_desired_move = (_explore_point - body.global_position).normalized()
 
 func _try_attack(ranged: bool) -> void:
 	if _attack_timer > 0.0:
@@ -538,10 +573,11 @@ func _most_needy_ally() -> Node2D:
 			best = node
 	return best
 
-## Âncora do time para acompanhar: Warrior vivo mais perto, senão o
-## aliado vivo mais perto. O próprio Warrior não tem âncora (ele lidera).
+## Âncora do time para acompanhar: o líder designado vivo; sem
+## líder designado, Warrior vivo mais perto, senão o aliado vivo
+## mais perto. O líder não tem âncora (ele explora/aguarda).
 func _team_anchor() -> Node2D:
-	if class_id == SkinManager.SkinHumanoid.WARRIOR:
+	if is_leader:
 		return null
 	var best: Node2D = null
 	var best_dist := INF
@@ -557,7 +593,8 @@ func _team_anchor() -> Node2D:
 			best_dist = dist
 			best = node
 		var other_brain := node.get_node_or_null("HeroBrain") as HeroBrain
-		if other_brain and other_brain.class_id == SkinManager.SkinHumanoid.WARRIOR \
+		if other_brain and (other_brain.is_leader \
+				or other_brain.class_id == SkinManager.SkinHumanoid.WARRIOR) \
 				and dist < best_warrior_dist:
 			best_warrior_dist = dist
 			best_warrior = node

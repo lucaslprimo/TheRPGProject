@@ -135,6 +135,7 @@ func _enter_tree() -> void:
 	for i in classes.size():
 		_spawn_member(classes[i], first if i == 0 else null)
 	_reposition_formation()
+	_assign_team_roles()
 	_select_default_member()
 
 ## Gera o cenário desta cena (arena ou dungeon procedural, conforme
@@ -274,6 +275,34 @@ func _reposition_formation() -> void:
 		var offset: Vector2 = AdventurerClass.definition(class_id)["formation_offset"]
 		(member["body"] as Node2D).global_position = \
 			_spawn_origin + offset + Vector2(0, 20.0 * dup)
+
+## Líder + home + slots de formação: o primeiro Warrior lidera (ou
+## o primeiro membro, sem Warrior); todos conhecem a posição
+## inicial para aguardar em formação na arena. Duplicados da mesma
+## classe ganham slot deslocado para não empilhar.
+func _assign_team_roles() -> void:
+	var leader: Dictionary = {}
+	for member in members:
+		if member["class_id"] == SkinManager.SkinHumanoid.WARRIOR \
+				and not member["rescued"]:
+			leader = member
+			break
+	if leader.is_empty():
+		for member in members:
+			if not member["rescued"]:
+				leader = member
+				break
+	var per_class: Dictionary = {}
+	for member in members:
+		var member_brain := member["brain"] as HeroBrain
+		member_brain.is_leader = member == leader
+		member_brain.home_point = _spawn_origin
+		member_brain.has_home_point = true
+		var class_id: int = member["class_id"]
+		var dup: int = per_class.get(class_id, 0)
+		per_class[class_id] = dup + 1
+		member_brain.formation_offset = AdventurerClass.definition(
+			class_id)["formation_offset"] + Vector2(0, 24.0 * dup)
 
 func _select_default_member() -> void:
 	selected_index = 0
@@ -537,6 +566,7 @@ func _add_to_team(class_id: int) -> void:
 	ExpeditionState.team_classes.append(class_id)
 	_spawn_member(class_id)
 	_reposition_formation()
+	_assign_team_roles()
 	_refresh_lab_team()
 	_rebuild_team_rows()
 
@@ -553,6 +583,7 @@ func _remove_from_team(class_id: int) -> void:
 			break
 	_select_default_member()
 	_reposition_formation()
+	_assign_team_roles()
 	_refresh_lab_team()
 	_rebuild_team_rows()
 

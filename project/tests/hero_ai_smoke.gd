@@ -1027,5 +1027,175 @@ func _init() -> void:
 	state.forced_seed = 0
 
 
+	# 15) Regressoes do playtest de 28/12/2026 (FX/popup/formacao/HUD):
+	# particulas de magia/cura acima dos sprites, um popup por
+	# efeito aplicado, arena com time no centro sem voltar ao spawn
+	# entre ondas e HUD menor/transparente com debug recolhido.
+	paused = false
+	# 15a) Z das particulas: magia/cura acima, sangue embaixo.
+	var z_bolt = rod_fx.projectile_scene.instantiate()
+	var z_cp := z_bolt.get_node("ProjectileComponent") as ProjectileComponent
+	z_cp.fx_texture = rod_fx.projectile_fx_texture
+	z_cp.fx_color = rod_fx.projectile_fx_color
+	z_cp.fx_frames = rod_fx.projectile_fx_frames
+	root.add_child(z_bolt)
+	await process_frame
+	var trail_z := -999
+	for child in z_bolt.get_children():
+		if child is GPUParticles2D:
+			trail_z = (child as GPUParticles2D).z_index
+			check(not (child as GPUParticles2D).z_as_relative,
+				"fx: trilha de cura com z absoluto")
+	check(trail_z >= 50, "fx: trilha de cura acima dos sprites (z=%d)" % trail_z)
+	check((z_bolt.get_node("Sprite2D") as Sprite2D).z_index >= 40,
+		"fx: projetil de cura acima dos sprites")
+	z_bolt.queue_free()
+	var blood_scene = (load("res://project/scenes/Blood.tscn") as PackedScene).instantiate()
+	check((blood_scene.get_node("Particles") as CPUParticles2D).z_index < 0,
+		"fx: sangue continua por baixo dos sprites")
+	blood_scene.queue_free()
+	await process_frame
+
+	# 15b) Popups: contagem por cena FloatingInfo sob a raiz.
+	var count_popups := func() -> Array:
+		var found: Array = []
+		for child in root.get_children():
+			if child.scene_file_path.ends_with("FloatingInfo.tscn"):
+				var lbl := child.get_node_or_null("Label") as Label
+				found.append({"text": lbl.text if lbl else "?",
+					"color": lbl.label_settings.font_color \
+						if lbl and lbl.label_settings else Color.WHITE})
+		return found
+	var clear_popups := func() -> void:
+		for child in root.get_children():
+			if is_instance_valid(child) \
+					and child.scene_file_path.ends_with("FloatingInfo.tscn"):
+				child.queue_free()
+	clear_popups.call()
+	await process_frame
+	# Secao anterior terminou com todos resgatados (fora do grupo
+	# players); restaura para o teste de cura em aliado.
+	for member in loop.members:
+		member["rescued"] = false
+		(member["body"] as Node).add_to_group(&"players")
+		(member["body"] as Node).add_to_group(&"adventurers")
+	var pop_ally_health := loop.members[1]["health"] as HealthComponent
+	pop_ally_health.current_hp = 100
+	var pop_enemy = (load("res://project/scenes/Enemy.tscn") as PackedScene).instantiate()
+	root.add_child(pop_enemy)
+	await process_frame
+	var pop_enemy_health := pop_enemy.get_node("HealthComponent") as HealthComponent
+	pop_enemy_health.max_hp = 100
+	pop_enemy_health.current_hp = 100
+	pop_enemy.global_position = (loop.members[1]["body"] as Node2D).global_position
+	var pop_bolt = rod_fx.projectile_scene.instantiate()
+	root.add_child(pop_bolt)
+	var pop_cp := pop_bolt.get_node("ProjectileComponent") as ProjectileComponent
+	pop_cp.source = loop.members[2]["body"]
+	pop_cp.healing = true
+	pop_cp.heal_amount = rod_fx.damage
+	pop_cp.damage = rod_fx.damage / 2
+	pop_cp._process_attack((loop.members[1]["body"] as Node).get_node("Hurtbox") as Hurtbox)
+	pop_cp._process_attack(pop_enemy.get_node("Hurtbox") as Hurtbox)
+	var pops: Array = count_popups.call()
+	check(pops.size() == 1 and pops[0]["text"] == "+40"
+			and (pops[0]["color"] as Color).g > (pops[0]["color"] as Color).r,
+		"popup: healer sobreposto gera 1 popup verde (%s)" % str(pops))
+	# Dano em alvo morto nao gera popup (sem efeito, sem numero).
+	pop_enemy_health.apply_damage(999)
+	(pop_enemy.get_node("Hurtbox") as Hurtbox).take_damage(20, 0, Vector2.ZERO)
+	check(count_popups.call().size() == 1,
+		"popup: dano em alvo morto nao gera numero")
+	pop_enemy.queue_free()
+	await process_frame
+	# Mage em area: 1 popup por inimigo atingido, nenhum a mais, e a
+	# cor do popup de cura nao vaza para vermelho.
+	var pop_aoe: Array = []
+	for pop_offset in [Vector2.ZERO, Vector2(40, 0), Vector2(220, 0)]:
+		var dummy = (load("res://project/scenes/Enemy.tscn") as PackedScene).instantiate()
+		dummy.global_position = Vector2(3000, 3000) + pop_offset
+		root.add_child(dummy)
+		pop_aoe.append(dummy)
+	await process_frame
+	for dummy in pop_aoe:
+		var dh := dummy.get_node("HealthComponent") as HealthComponent
+		dh.max_hp = 100
+		dh.current_hp = 100
+	var pop_mage = wand_fx.projectile_scene.instantiate()
+	pop_mage.global_position = Vector2(3000, 3000)
+	root.add_child(pop_mage)
+	var pop_mcp := pop_mage.get_node("ProjectileComponent") as ProjectileComponent
+	pop_mcp.source = loop.members[3]["body"]
+	pop_mcp.damage = wand_fx.damage
+	pop_mcp.aoe_radius = wand_fx.projectile_aoe_radius
+	pop_mcp.aoe_damage_ratio = wand_fx.projectile_aoe_damage_ratio
+	pop_mcp._process_attack(pop_aoe[0].get_node("Hurtbox") as Hurtbox)
+	pops = count_popups.call()
+	var heal_still_green := false
+	for pop in pops:
+		if pop["text"] == "+40" and (pop["color"] as Color).g > (pop["color"] as Color).r:
+			heal_still_green = true
+	check(pops.size() == 3 and heal_still_green,
+		"popup: mage gera 1 por atingido e cura continua verde (%s)" % str(pops))
+	for dummy in pop_aoe:
+		dummy.queue_free()
+	clear_popups.call()
+	await process_frame
+
+	# 15c) Arena: time no centro, inimigos em todas as bordas.
+	var arena2 := DungeonGenerator.new()
+	arena2.generate_arena(7)
+	var arena_bounds := arena2.bounds_world()
+	var arena_center := arena_bounds.position + arena_bounds.size / 2.0
+	check(arena2.team_spawn_world().distance_to(arena_center) < 40.0,
+		"arena: time spawna no centro")
+	var has_west_spawn := false
+	var spawns_far := true
+	for cell in arena2.enemy_spawn_cells:
+		var wp := arena2.cell_to_world(cell)
+		if wp.x < arena_center.x - 300.0:
+			has_west_spawn = true
+		if wp.distance_to(arena2.team_spawn_world()) < 300.0:
+			spawns_far = false
+	check(has_west_spawn and spawns_far,
+		"arena: inimigos entram por todas as bordas, longe do centro")
+
+	# 15d) Entre ondas o time nao volta para o spawn: teleporta o
+	# time para o leste em formacao, sem inimigos, e ele fica la.
+	loop._start_expedition()
+	for enemy in get_nodes_in_group(&"enemies"):
+		(enemy.get_node("HealthComponent") as HealthComponent).apply_damage(999)
+	loop._wave_pause_left = 999.0
+	var east_anchor: Vector2 = loop._spawn_origin + Vector2(320, 0)
+	for member in loop.members:
+		(member["health"] as HealthComponent).current_hp = \
+			(member["health"] as HealthComponent).max_hp
+		(member["body"] as Node2D).global_position = east_anchor + \
+			(member["brain"] as HeroBrain).formation_offset
+	for i in 240: # ~4s aguardando a proxima onda
+		await physics_frame
+	var mean_x := 0.0
+	var max_pair2 := 0.0
+	for a in loop.members:
+		mean_x += (a["body"] as Node2D).global_position.x
+		for b in loop.members:
+			max_pair2 = maxf(max_pair2, (a["body"] as Node2D).global_position \
+				.distance_to((b["body"] as Node2D).global_position))
+	mean_x /= loop.members.size()
+	print("aguardando onda no leste: mean_x=%.0f spawn_x=%.0f max_pair=%.0f" % \
+		[mean_x, loop._spawn_origin.x, max_pair2])
+	check(mean_x > loop._spawn_origin.x + 200.0 and max_pair2 < 220.0,
+		"arena: time aguarda onde esta, em formacao, sem voltar ao spawn")
+
+	# 15e) HUD menor, transparente, debug recolhido.
+	check(loop._hud_panel.size.x <= 300.0 and loop._hud_panel.modulate.a < 1.0,
+		"hud: painel menor e meio transparente (%.0fx%.0f a=%.2f)" % \
+			[loop._hud_panel.size.x, loop._hud_panel.size.y,
+				loop._hud_panel.modulate.a])
+	check(not loop._debug_box.visible and loop._hud_decision != null,
+		"hud: sliders recolhidos no debug, foco/decisao visivel")
+	state.forced_seed = 0
+
+
 	print("FALHAS: ", failures.size())
 	quit(1 if failures.size() > 0 else 0)

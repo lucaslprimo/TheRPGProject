@@ -170,6 +170,9 @@ func _setup_scenario() -> void:
 		camera.limit_right = int(bounds.position.x + bounds.size.x)
 		camera.limit_bottom = int(bounds.position.y + bounds.size.y)
 		camera.global_position = _generator.team_spawn_world()
+		# Câmera livre por arrasto neste modo (botão direito/meio);
+		# clicar num membro no painel volta a seguir.
+		camera.set("free_camera_enabled", true)
 
 func _validated_team_classes() -> Array[int]:
 	var classes: Array[int] = []
@@ -662,6 +665,8 @@ func _build_ui() -> void:
 	_hud_decision = _make_label(hud_box, "Decisão: -", 17)
 	_hud_scores = _make_label(hud_box, "", 14)
 	_hud_status = _make_label(hud_box, "", 14)
+	_make_label(hud_box,
+		"Câmera: arraste com botão direito/meio p/ soltar; clique num membro p/ seguir de novo.", 12)
 	_make_label(hud_box, "Ajuste fino do membro focado (debug):", 13)
 	for key in WEIGHT_LABELS:
 		_make_weight_slider(hud_box, key)
@@ -725,10 +730,7 @@ func _rebuild_team_rows() -> void:
 		var member := members[i]
 		var button := Button.new()
 		button.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		button.pressed.connect(func() -> void:
-			selected_index = i
-			_refresh_selected_refs()
-			_sync_sliders_to_selected())
+		button.pressed.connect(func() -> void: _focus_member(i))
 		_hud_team_box.add_child(button)
 		var bar := ProgressBar.new()
 		bar.custom_minimum_size = Vector2(0, 12)
@@ -738,6 +740,17 @@ func _rebuild_team_rows() -> void:
 		_hud_rows.append({"button": button, "bar": bar})
 	_sync_sliders_to_selected()
 	_update_team_rows()
+
+## Foca um membro: seleciona e religa o follow da câmera (que pode
+## ter sido solta arrastando com o botão direito/meio).
+func _focus_member(index: int) -> void:
+	selected_index = index
+	_refresh_selected_refs()
+	_sync_sliders_to_selected()
+	var camera := _dungeon.get_node_or_null("Camera2D") if _dungeon else null
+	if camera and camera.has_method("follow"):
+		camera.set("player", hero)
+		camera.call("follow")
 
 func _update_team_rows() -> void:
 	for i in mini(members.size(), _hud_rows.size()):

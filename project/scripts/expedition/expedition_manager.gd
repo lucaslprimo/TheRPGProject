@@ -145,7 +145,10 @@ func _setup_procedural_dungeon() -> void:
 	for node_name in ["EnemySpawner", "Item"]:
 		var node := _dungeon.find_child(node_name, true, false)
 		if node:
-			node.queue_free()
+			# Remoção imediata, não queue_free: o _ready do spawner
+			# rodaria antes do fim do frame e spawnaria os 8 fixos.
+			node.get_parent().remove_child(node)
+			node.free()
 	var camera := _dungeon.get_node_or_null("Camera2D") as Camera2D
 	if camera:
 		var bounds := _generator.bounds_world()
@@ -424,7 +427,7 @@ func _begin_next_wave() -> void:
 	_wave += 1
 	var count := wave_enemy_count(_wave, members.size())
 	for i in count:
-		_spawn_wave_enemy(i)
+		_spawn_wave_enemy(i, count)
 	_show_banner("Onda %d" % _wave, 2.5)
 	_refresh_enemy_routes()
 
@@ -432,12 +435,16 @@ func _begin_next_wave() -> void:
 ## mais longe para o mais perto, ciclando), já caçando o time e com
 ## rota de sala em sala. Configurado antes de entrar na árvore,
 ## igual aos membros do time.
-func _spawn_wave_enemy(index: int) -> void:
+func _spawn_wave_enemy(index: int, wave_count: int) -> void:
 	var enemy := (load(ENEMY_SCENE) as PackedScene).instantiate() \
 		as CharacterBody2D
 	enemy.name = "Wave%dEnemy%d" % [_wave, index + 1]
 	var spawn_cells := _generator.enemy_spawn_cells
-	var cell: Vector2i = spawn_cells[index % spawn_cells.size()] \
+	# Espalha pela lista ordenada do mais longe ao mais perto: a onda
+	# chega em levas em vez de todo mundo atravessar o mapa junto.
+	var cell_index := int(float(index) * spawn_cells.size()
+		/ maxi(1, wave_count)) % maxi(1, spawn_cells.size())
+	var cell: Vector2i = spawn_cells[cell_index] \
 		if not spawn_cells.is_empty() else _generator.team_spawn_cell
 	enemy.global_position = _generator.cell_to_world(cell) + Vector2(
 		_wave_rng.randf_range(-20.0, 20.0),
@@ -477,12 +484,14 @@ func _refresh_enemy_routes() -> void:
 		if target == null:
 			ai.route_points = []
 			continue
-		var route := _generator.room_route(
+		var points := _generator.room_route_points(
 			_generator.room_at_world(enemy.global_position),
 			_generator.room_at_world(target.global_position))
-		var points: Array[Vector2] = []
-		for i in range(1, route.size()):
-			points.append(_generator.room_center_world(route[i]))
+		# Não manda voltar para ponto já passado (o refresh periódico
+		# recalcula a rota a partir da sala atual).
+		while points.size() > 1 and enemy.global_position.distance_to(
+				points[1]) < enemy.global_position.distance_to(points[0]):
+			points.pop_front()
 		ai.route_points = points
 
 func _nearest_alive_member(from: Vector2) -> Node2D:

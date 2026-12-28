@@ -53,6 +53,10 @@ var seed_value: int = 0
 var rooms: Array[Rect2i] = []
 ## Grafo de salas: índice -> Array[int] de salas vizinhas por corredor.
 var room_graph: Dictionary = {}
+## Linha central de cada corredor: "min-max" -> Array[Vector2i] de
+## células do centro de uma sala ao centro da outra. É por ela que
+## os inimigos atravessam entre salas sem raspar na parede.
+var connection_paths: Dictionary = {}
 ## Células de chão (salas + corredores).
 var floor_cells: Dictionary = {}
 ## Célula de chão -> sala mais próxima (BFS multi-fonte); usado para
@@ -70,6 +74,7 @@ func generate(p_seed: int) -> void:
 	_rng.seed = p_seed
 	rooms.clear()
 	room_graph.clear()
+	connection_paths.clear()
 	floor_cells.clear()
 	cell_room.clear()
 	enemy_spawn_cells.clear()
@@ -166,12 +171,20 @@ func _connect_rooms(a: int, b: int) -> void:
 	var from := _center(rooms[a])
 	var to := _center(rooms[b])
 	# Corredor em L: horizontal depois vertical (ou o contrário).
+	var bend: Vector2i
 	if _rng.randf() < 0.5:
+		bend = Vector2i(to.x, from.y)
 		_carve_h_corridor(from.x, to.x, from.y)
 		_carve_v_corridor(from.y, to.y, to.x)
 	else:
+		bend = Vector2i(from.x, to.y)
 		_carve_v_corridor(from.y, to.y, from.x)
 		_carve_h_corridor(from.x, to.x, to.y)
+	var key := "%d-%d" % [mini(a, b), maxi(a, b)]
+	if not connection_paths.has(key):
+		# Guardado sempre do índice menor para o maior.
+		connection_paths[key] = [from, bend, to] if a < b \
+			else [to, bend, from]
 
 func _carve_h_corridor(x1: int, x2: int, y: int) -> void:
 	var half := corridor_width / 2
@@ -267,6 +280,31 @@ func room_route(from_room: int, to_room: int) -> Array[int]:
 		route.push_front(cur)
 		cur = int(prev[cur])
 	return route
+
+## Pontos do mundo para atravessar da sala atual até a sala alvo:
+## centro da sala atual, dobras dos corredores e centro de cada sala
+## do caminho. Seguir esses pontos em ordem nunca exige atravessar
+## parede, porque cada trecho é horizontal/vertical dentro de sala
+## ou corredor.
+func room_route_points(from_room: int, to_room: int) -> Array[Vector2]:
+	var route := room_route(from_room, to_room)
+	var points: Array[Vector2] = []
+	if route.is_empty():
+		return points
+	points.append(room_center_world(route[0]))
+	for i in range(route.size() - 1):
+		var a := route[i]
+		var b := route[i + 1]
+		var key := "%d-%d" % [mini(a, b), maxi(a, b)]
+		var path: Array = connection_paths.get(key, [])
+		if a > b:
+			path = path.duplicate()
+			path.reverse()
+		for cell in path:
+			var point := cell_to_world(cell)
+			if points.is_empty() or points[-1].distance_to(point) > 1.0:
+				points.append(point)
+	return points
 
 func room_at_world(world_pos: Vector2) -> int:
 	var cell := world_to_cell(world_pos)

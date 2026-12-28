@@ -77,7 +77,7 @@ func process():
 		target = best
 	if target:
 		# Consome pontos da rota já alcançados.
-		while route_points.size() > 1 \
+		while not route_points.is_empty() \
 				and body.global_position.distance_to(route_points[0]) < 30.0:
 			route_points.pop_front()
 		var dist_to_target := body.global_position.distance_to(
@@ -87,7 +87,7 @@ func process():
 		if dist_to_target > attack_distance or not _has_line_of_sight():
 			last_decision = AIDecision.CHASE
 			var move_goal := target.global_position
-			if route_points.size() > 1:
+			if not route_points.is_empty():
 				move_goal = route_points[0]
 			last_direction = (move_goal - body.global_position).normalized()
 		else:

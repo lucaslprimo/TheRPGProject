@@ -26,6 +26,9 @@ outline_color = Color(0, 0, 0, 1)
 shadow_size = 3
 
 [node name="Player" groups=["players"] instance=ExtResource("1_gd4xd")]
+
+[node name="MainController" parent="." index="0" node_paths=PackedStringArray("controller")]
+controller = NodePath("../PlayerInputHandler")
 collision_layer = 8
 
 [node name="AnimCtrl" parent="." index="1" node_paths=PackedStringArray("input_hanlder")]

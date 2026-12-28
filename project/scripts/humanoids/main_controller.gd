@@ -17,6 +17,10 @@ const UNARMED_NAME := "unarmed"
 @export var starting_weapon_primary: WeaponData
 @export var starting_weapon_secondary: WeaponData
 
+## Controlador que produz as intenções deste personagem (teclado no modo
+## manual, HeroBrain no modo idle, rede no futuro). Ver InputHandler.
+@export var controller: InputHandler
+
 
 func _ready() -> void:
 	equipment_ctrl.set_starting_weapons(starting_weapon_primary, starting_weapon_secondary)
@@ -26,6 +30,10 @@ func _ready() -> void:
 	collectorcp.deny_pickup.connect(_on_deny_pickup)
 	
 	hpcp.hp_changed.connect(_on_health_changed)
+
+	if controller:
+		controller.interact.connect(_on_interact)
+		controller.swap_weapons.connect(_on_swap_weapons)
 	
 	if player_ui:
 		player_ui.setup_hp(hpcp.max_hp)
@@ -63,17 +71,16 @@ func _drop_weapon(_weapon: WeaponData):
 		drop.global_position = owner.global_position
 		get_tree().root.add_child(drop)
 
-func _input(event: InputEvent) -> void:
-	if owner.is_in_group(&"players"):
-		if event.is_action_pressed("interact"):
-			var item = collectorcp.pickup()
-			if item is Item:
-				if item.data is WeaponData:
-					_equip_weapon(item.data)
-			
-		if event.is_action_pressed("swap_weapons"):
-			equipment_ctrl.swap_weapon()
-			player_ui.swap_slots()
+func _on_interact() -> void:
+	var item = collectorcp.pickup()
+	if item is Item:
+		if item.data is WeaponData:
+			_equip_weapon(item.data)
+
+func _on_swap_weapons() -> void:
+	equipment_ctrl.swap_weapon()
+	if player_ui:
+		player_ui.swap_slots()
 
 
 func _update_primary_weapon_ui(_weapon: WeaponData):

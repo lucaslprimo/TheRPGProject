@@ -6,7 +6,7 @@
 
 [sub_resource type="CircleShape2D" id="CircleShape2D_wrs5u"]
 
-[node name="Item" type="Node2D" node_paths=PackedStringArray("sprite")]
+[node name="Item" type="Node2D" groups=["items"] node_paths=PackedStringArray("sprite")]
 script = ExtResource("1_63kl7")
 sprite = NodePath("Sprite2D")
 

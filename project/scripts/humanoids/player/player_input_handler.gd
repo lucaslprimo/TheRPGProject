@@ -1,3 +1,5 @@
+## Controlador manual (teclado/mouse) do herói. Produz as mesmas intenções
+## que o HeroBrain produz no modo idle; ver contrato em InputHandler.
 extends InputHandler
 
 @export var movcp: MovementComponent
@@ -49,6 +51,12 @@ func _input(event: InputEvent) -> void:
 		
 	if event.is_action_pressed("skill_utility"):
 		skill.emit("utility")
+
+	if event.is_action_pressed("interact"):
+		interact.emit()
+
+	if event.is_action_pressed("swap_weapons"):
+		swap_weapons.emit()
 
 func reset_movement():
 	move_to = owner.global_position

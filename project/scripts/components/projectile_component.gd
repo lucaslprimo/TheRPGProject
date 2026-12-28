@@ -30,6 +30,22 @@ var fx_frames: int = 1
 var _sprite_time: float = 0.0
 var _trail_created: bool = false
 
+## Só o PRIMEIRO alvo atingido recebe o efeito e o projétil acaba
+## ali (feedback do playtest de 28/12/2026: projétil colidindo com
+## aliado e inimigo ao mesmo tempo gerava cura + dano juntos).
+## Exceção visual: a flecha gruda no alvo (stick_on_hit, efeito que
+## o Lucas achou legal e pediu para manter); cura do Healer e magia
+## do Mage somem ao colidir.
+@export var stick_on_hit: bool = false
+var _has_hit: bool = false
+
+## Explosão em área (só o projétil do Mage): ao colidir, inimigos
+## dentro do raio também tomam dano (fração do dano cheio, que vai
+## para o alvo direto). 0 = alvo único. Configurado pela arma
+## (WeaponData.projectile_aoe_*).
+var aoe_radius: float = 0.0
+var aoe_damage_ratio: float = 0.5
+
 signal lifetime_over()
 signal collided(body:Node2D, damage:int)
 
@@ -122,23 +138,74 @@ func _on_timer_timeout() -> void:
 
 
 func _process_attack(body:Hurtbox):
+	if _has_hit:
+		return # um projétil, um alvo (a explosão do Mage é a exceção)
 	if source != null and body.get_parent() == source:
 		return # não acerta o próprio atirador
+	_has_hit = true
 	speed = 0
 	hitbox.set_deferred("monitoring", false)
 	var target := body.get_parent()
+	var impact_pos: Vector2 = owner.global_position
 	if healing and target != null and target.is_in_group(&"players"):
 		body.take_heal(heal_amount)
 	else:
-		body.take_damage(damage, knockback_force, owner.global_position)
-	var arrowSprite:Sprite2D = owner.get_node("Sprite2D")
-	var tween = create_tween()
-	tween.tween_property(arrowSprite, "modulate:a", 0, 0.5).set_delay(1)
-	timer.wait_time = 2
+		body.take_damage(damage, knockback_force, impact_pos)
+		if aoe_radius > 0.0:
+			_explode(body, impact_pos)
 	_spawn_impact_fx(target)
-	play_hit_sound()
-	self.get_parent().call_deferred("reparent", body.get_parent())
-	
+	if stick_on_hit:
+		# Flecha: fica grudada no alvo e some devagar (visual mantido
+		# a pedido do Lucas), mas sem acertar um segundo alvo.
+		play_hit_sound()
+		var arrowSprite:Sprite2D = owner.get_node("Sprite2D")
+		var tween = create_tween()
+		tween.tween_property(arrowSprite, "modulate:a", 0, 0.5).set_delay(1)
+		timer.wait_time = 2
+		self.get_parent().call_deferred("reparent", body.get_parent())
+	else:
+		# Cura/magia: some ao colidir. O som é desanexado antes para
+		# não ser cortado junto com o projétil.
+		_detach_hit_sound()
+		owner.queue_free()
+
+## Explosão do Mage: dano em área nos inimigos dentro do raio a
+## partir do ponto de impacto. O alvo direto já tomou o dano cheio;
+## os vizinhos tomam `aoe_damage_ratio` dele (mínimo 1), cada um com
+## seu popup e flash violeta. Aliados nunca entram na área.
+func _explode(primary: Hurtbox, impact_pos: Vector2) -> void:
+	var victim_group := &"enemies"
+	if source != null and source.is_in_group(&"enemies"):
+		victim_group = &"players"
+	var splash := maxi(1, int(round(damage * aoe_damage_ratio)))
+	for victim in get_tree().get_nodes_in_group(victim_group):
+		if victim == primary.get_parent() or victim == source:
+			continue
+		var victim_body := victim as Node2D
+		if victim_body == null \
+				or victim_body.global_position.distance_to(impact_pos) \
+					> aoe_radius:
+			continue
+		var health := victim.get_node_or_null("HealthComponent") \
+			as HealthComponent
+		if health == null or not health.alive:
+			continue
+		var hurtbox := victim.get_node_or_null("Hurtbox") as Hurtbox
+		if hurtbox == null:
+			continue
+		hurtbox.take_damage(splash, knockback_force, impact_pos)
+		_spawn_impact_fx(victim_body)
+
+## Toca o som de impacto fora do projétil que vai ser destruído.
+func _detach_hit_sound() -> void:
+	if hit_sound == null:
+		return
+	var sound := hit_sound
+	hit_sound = null
+	sound.reparent.call_deferred(get_tree().root)
+	sound.play.call_deferred()
+	get_tree().create_timer(1.5).timeout.connect(sound.queue_free)
+
 func play_hit_sound():
 	hit_sound.pitch_scale = randf_range(0.8, 1.2)
 	hit_sound.play()

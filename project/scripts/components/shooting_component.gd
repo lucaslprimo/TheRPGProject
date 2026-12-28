@@ -23,6 +23,9 @@ var healing: bool = false
 var fx_texture: Texture2D
 var fx_color: Color = Color.WHITE
 var fx_frames: int = 1
+## Explosão em área do projétil (vem da WeaponData; 0 = alvo único).
+var aoe_radius: float = 0.0
+var aoe_damage_ratio: float = 0.5
 
 var is_aiming = false
 
@@ -78,6 +81,8 @@ func fire(direction: Vector2):
 		projcp.fx_texture = fx_texture
 		projcp.fx_color = fx_color
 		projcp.fx_frames = fx_frames
+		projcp.aoe_radius = aoe_radius
+		projcp.aoe_damage_ratio = aoe_damage_ratio
 		# Máscara por facção: projétil de player não acerta player
 		# (exceto cura, que precisa acertar aliado) e vice-versa.
 		var hitbox := p_instance.get_node_or_null("HitBox") as Area2D

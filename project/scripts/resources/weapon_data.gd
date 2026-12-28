@@ -36,3 +36,8 @@ enum WeaponType {
 @export var projectile_fx_color: Color = Color.WHITE
 ## Frames horizontais da textura de FX (spritesheet animada).
 @export var projectile_fx_frames: int = 1
+## Explosão em área ao colidir (só a varinha do Mage por enquanto):
+## raio em px; 0 = projétil de alvo único. O alvo direto toma o dano
+## cheio e os outros inimigos dentro do raio tomam a fração abaixo.
+@export var projectile_aoe_radius: float = 0.0
+@export var projectile_aoe_damage_ratio: float = 0.5

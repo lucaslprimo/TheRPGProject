@@ -1,4 +1,4 @@
-[gd_scene load_steps=75 format=3 uid="uid://c8xs5tiuk8csl"]
+[gd_scene load_steps=77 format=3 uid="uid://c8xs5tiuk8csl"]
 
 [ext_resource type="Script" uid="uid://dkn878huqsmrg" path="res://project/scripts/humanoids/humanoid_base.gd" id="1_e3xw2"]
 [ext_resource type="Texture2D" uid="uid://bj1tn7or31ghj" path="res://project/assets/Characters/Shadow.png" id="1_x2all"]
@@ -38,6 +38,7 @@
 [ext_resource type="Script" path="res://project/scripts/humanoids/progress_bar_ctrl.gd" id="33_x3e8u"]
 [ext_resource type="FontFile" uid="uid://dxrywbia3q225" path="res://project/assets/font/font_normal.ttf" id="34_5dl4n"]
 [ext_resource type="Script" uid="uid://bnsa1nw6t1hio" path="res://project/scripts/humanoids/skills/skill_dash.gd" id="34_w6hqh"]
+[ext_resource type="Script" uid="uid://cbfll8y3811db" path="res://project/scripts/humanoids/skills/skill_sword_dash.gd" id="40_sword"]
 [ext_resource type="AudioStream" uid="uid://cuxifucmy1v7m" path="res://project/assets/audio/sfx/Magic & Skill/Fx.wav" id="35_j5jca"]
 [ext_resource type="AudioStream" uid="uid://berqabx4l1o02" path="res://project/assets/audio/sfx/Jump & Bounce/Jump3.wav" id="38_aowpv"]
 
@@ -1425,6 +1426,9 @@ font_size = 9
 outline_size = 4
 outline_color = Color(0, 0, 0, 1)
 
+[sub_resource type="CircleShape2D" id="CircleShape2D_sword"]
+radius = 14.0
+
 [sub_resource type="Gradient" id="Gradient_w6hqh"]
 colors = PackedColorArray(1, 1, 1, 1, 1, 1, 1, 0)
 
@@ -1679,6 +1683,24 @@ script = ExtResource("34_w6hqh")
 trail_particles = NodePath("../../TrailDash")
 dash_sound = ExtResource("35_j5jca")
 metadata/_custom_type_script = "uid://bnsa1nw6t1hio"
+
+[node name="SkillSwordDash" type="Node2D" parent="SkillManager" node_paths=PackedStringArray("hitbox", "trail_particles")]
+script = ExtResource("40_sword")
+cooldown = 1.5
+hitbox = NodePath("HitBox")
+trail_particles = NodePath("../../TrailDash")
+dash_sound = ExtResource("35_j5jca")
+
+[node name="HitBox" type="Area2D" parent="SkillManager/SkillSwordDash"]
+position = Vector2(0, -7)
+collision_layer = 2
+collision_mask = 256
+monitoring = false
+monitorable = false
+script = ExtResource("16_7ub6x")
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="SkillManager/SkillSwordDash/HitBox"]
+shape = SubResource("CircleShape2D_sword")
 
 [node name="CollectorComponent" type="Area2D" parent="."]
 visible = false

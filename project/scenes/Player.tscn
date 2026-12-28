@@ -71,7 +71,7 @@ skills_hand = {
 "dash": NodePath("SkillDash")
 }
 skills_sword = {
-"dash": NodePath("SkillDash")
+"dash": NodePath("SkillSwordDash")
 }
 input_handler = NodePath("../PlayerInputHandler")
 

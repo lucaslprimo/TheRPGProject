@@ -12,12 +12,26 @@ extends Node2D
 ## todos forem resgatados ou o jogador teleportar o time de volta.
 ##
 ## Este modo é plugável: a cena ExpeditionLoop instancia a DungeonMap
-## existente (mesmos assets/spawners do modo manual) e troca o
-## controlador de cada aventureiro de teclado para utility AI. O modo
-## manual continua sendo a cena DungeonMap rodada direto.
+## existente e troca o controlador de cada aventureiro de teclado
+## para utility AI. O modo manual continua sendo a cena DungeonMap
+## rodada direto, com o mapa fixo e o spawner dela.
+##
+## Cenário procedural + waves (28/12/2026): neste modo o mapa fixo é
+## substituído por uma dungeon gerada por seed (DungeonGenerator,
+## BSP salas+corredores com o tileset do projeto), o spawner fixo e
+## o item de arma do cenário são removidos, e os inimigos vêm em
+## ondas crescentes spawnando nas salas distantes e vindo de sala em
+## sala até o time. Cada reload de cena (nova expedição) gera um
+## mapa novo; a seed aparece no laboratório/HUD/relatório.
 
 const DUNGEON_SCENE := "res://project/scenes/DungeonMap.tscn"
 const PLAYER_SCENE := "res://project/scenes/Player.tscn"
+const ENEMY_SCENE := "res://project/scenes/Enemy.tscn"
+const ENEMY_WEAPONS := {
+	"sword": "res://project/resources/weapons/sword.tres",
+	"axe": "res://project/resources/weapons/axe.tres",
+	"bow": "res://project/resources/weapons/bow.tres",
+}
 # O theme_1.tres do template referencia uma fonte que não veio no pacote,
 # então usamos só a textura nine-patch do painel dele.
 const PANEL_TEXTURE_PATH := "res://template/theme/theme_1/nine_path_panel.png"
@@ -34,6 +48,25 @@ const WEIGHT_LABELS := {
 @export var rescue_floor_hp: int = 15
 @export var hero_regen_delay: float = 4.0
 @export var hero_regen_per_second: float = 8.0
+
+## Balanceamento das waves, num lugar só:
+## inimigos na onda = base + por_membro * tamanho_do_time
+##                    + crescimento * (onda - 1), limitado ao teto.
+## Ex.: time de 4 -> onda 1 com 10, onda 2 com 12, onda 3 com 14...
+## Solo -> 4, 6, 8... Composição: fração de arco cresce devagar e,
+## entre os melee, a fração de machado (dano 50) cresce com a onda
+## no lugar da espada (dano 20).
+@export var wave_base_enemies: int = 2
+@export var wave_enemies_per_member: int = 2
+@export var wave_growth_per_wave: int = 2
+@export var wave_max_enemies: int = 24
+@export var wave_pause_seconds: float = 4.0
+@export var wave_ranged_ratio_start: float = 0.35
+@export var wave_ranged_ratio_growth: float = 0.03
+@export var wave_ranged_ratio_max: float = 0.6
+@export var wave_axe_ratio_start: float = 0.25
+@export var wave_axe_ratio_growth: float = 0.05
+@export var wave_axe_ratio_max: float = 0.7
 
 ## Membros do time: {body, brain, health, class_id, label, rescued}
 var members: Array[Dictionary] = []
@@ -52,6 +85,15 @@ var _kills: int = 0
 var _rescued_count: int = 0
 var _known_enemies: Dictionary = {}
 
+## Dungeon procedural desta cena + estado das waves.
+var _generator: DungeonGenerator
+var _dungeon_seed: int = 0
+var _wave: int = 0
+var _waves_completed: int = 0
+var _wave_pause_left: float = 0.0
+var _route_refresh_left: float = 0.0
+var _wave_rng := RandomNumberGenerator.new()
+
 var _lab_panel: PanelContainer
 var _lab_result: Label
 var _lab_team_label: Label
@@ -63,6 +105,8 @@ var _hud_decision: Label
 var _hud_scores: Label
 var _hud_status: Label
 var _sliders: Dictionary = {}
+var _banner: Label
+var _banner_left: float = 0.0
 
 func _enter_tree() -> void:
 	# Roda antes do _ready dos filhos: troca os controladores para a
@@ -76,19 +120,40 @@ func _enter_tree() -> void:
 		push_warning("ExpeditionManager: herói não encontrado na DungeonMap")
 		return
 	_live = first.get_parent()
-	_spawn_origin = first.global_position
+	_setup_procedural_dungeon()
+	_spawn_origin = _generator.team_spawn_world()
+	first.global_position = _spawn_origin
 	var classes := _validated_team_classes()
 	for i in classes.size():
 		_spawn_member(classes[i], first if i == 0 else null)
 	_reposition_formation()
 	_select_default_member()
-	# Neste modo os inimigos não têm range de detecção: spawnam já
-	# tendo o time como alvo (membro vivo mais perto). No modo manual
-	# o spawner fica desligado e vale o awareness de sempre.
-	for node in _dungeon.find_children("*", "", true, false):
-		if "enemies_always_target_player" in node:
-			node.set("enemies_always_target_player", true)
-			node.set("player_target", hero)
+
+## Gera o mapa procedural desta cena e pinta nas layers da
+## DungeonMap, removendo o spawner fixo e o item de arma do cenário
+## (neste modo inimigo vem por wave e ninguém coleta arma). Só mexe
+## na instância desta cena: a DungeonMap do modo manual fica intacta.
+func _setup_procedural_dungeon() -> void:
+	_dungeon_seed = ExpeditionState.forced_seed \
+		if ExpeditionState.forced_seed != 0 else randi()
+	ExpeditionState.last_seed = _dungeon_seed
+	_generator = DungeonGenerator.new()
+	_generator.generate(_dungeon_seed)
+	_generator.paint(
+		_dungeon.get_node("Floor") as TileMapLayer,
+		_dungeon.get_node("Walls") as TileMapLayer)
+	for node_name in ["EnemySpawner", "Item"]:
+		var node := _dungeon.find_child(node_name, true, false)
+		if node:
+			node.queue_free()
+	var camera := _dungeon.get_node_or_null("Camera2D") as Camera2D
+	if camera:
+		var bounds := _generator.bounds_world()
+		camera.limit_left = int(bounds.position.x)
+		camera.limit_top = int(bounds.position.y)
+		camera.limit_right = int(bounds.position.x + bounds.size.x)
+		camera.limit_bottom = int(bounds.position.y + bounds.size.y)
+		camera.global_position = _generator.team_spawn_world()
 
 func _validated_team_classes() -> Array[int]:
 	var classes: Array[int] = []
@@ -143,6 +208,10 @@ func _spawn_member(class_id: int, existing: CharacterBody2D = null) -> Dictionar
 	member_brain.apply_class(class_id)
 	member_brain.setup(body, health,
 		body.get_node("EquipmentCtrl") as EquipmentController)
+	if _generator:
+		for room in _generator.rooms.size():
+			member_brain.explore_points.append(
+				_generator.room_center_world(room))
 	# Os quatro pontos que consomem intenções ouvem o cérebro,
 	# exatamente como ouviam o teclado no modo manual.
 	(body.get_node("StateMachine") as StateMachine).input_handler = member_brain
@@ -214,9 +283,14 @@ func _ready() -> void:
 	_show_lab()
 
 func _process(delta: float) -> void:
+	if _banner_left > 0.0:
+		_banner_left -= delta
+		if _banner_left <= 0.0 and _banner:
+			_banner.visible = false
 	if _in_expedition:
 		_expedition_time += delta
 		_track_enemies()
+		_update_waves(delta)
 		_update_camera()
 		_update_hud()
 
@@ -245,12 +319,17 @@ func _start_expedition() -> void:
 	_expedition_time = 0.0
 	_kills = 0
 	_rescued_count = 0
+	_wave = 0
+	_waves_completed = 0
+	_wave_pause_left = 0.0
 	_known_enemies.clear()
+	_wave_rng.seed = _dungeon_seed * 7919 + 13
 	_lab_panel.visible = false
 	_hud_panel.visible = true
 	_rebuild_team_rows()
 	Engine.time_scale = ExpeditionState.game_speed
 	get_tree().paused = false
+	_begin_next_wave()
 
 func _end_expedition(reason: String) -> void:
 	if not _in_expedition:
@@ -270,6 +349,9 @@ func _end_expedition(reason: String) -> void:
 		"team_size": members.size(),
 		"rescued": _rescued_count,
 		"team_hp": ", ".join(hp_parts),
+		"waves_completed": _waves_completed,
+		"wave_reached": _wave,
+		"seed": _dungeon_seed,
 	}
 	Engine.time_scale = 1.0
 	# Recarrega a dungeon para a próxima expedição; composição do time
@@ -306,6 +388,122 @@ func _track_enemies() -> void:
 
 func _on_enemy_died() -> void:
 	_kills += 1
+
+# --- Waves ---
+
+## Quantos inimigos a onda traz para um time deste tamanho.
+func wave_enemy_count(wave: int, team_size: int) -> int:
+	return mini(wave_max_enemies, wave_base_enemies \
+		+ wave_enemies_per_member * team_size \
+		+ wave_growth_per_wave * maxi(0, wave - 1))
+
+func _alive_enemy_count() -> int:
+	var count := 0
+	for enemy in get_tree().get_nodes_in_group(&"enemies"):
+		var health := enemy.get_node_or_null("HealthComponent") \
+			as HealthComponent
+		if health == null or health.alive:
+			count += 1
+	return count
+
+func _update_waves(delta: float) -> void:
+	_route_refresh_left -= delta
+	if _route_refresh_left <= 0.0:
+		_route_refresh_left = 1.5
+		_refresh_enemy_routes()
+	if _wave_pause_left > 0.0:
+		_wave_pause_left -= delta
+		if _wave_pause_left <= 0.0:
+			_begin_next_wave()
+	elif _wave > 0 and _alive_enemy_count() == 0:
+		_waves_completed = _wave
+		_wave_pause_left = wave_pause_seconds
+		_show_banner("Onda %d limpa!" % _wave, wave_pause_seconds)
+
+func _begin_next_wave() -> void:
+	_wave += 1
+	var count := wave_enemy_count(_wave, members.size())
+	for i in count:
+		_spawn_wave_enemy(i)
+	_show_banner("Onda %d" % _wave, 2.5)
+	_refresh_enemy_routes()
+
+## Inimigo da onda: nasce numa sala distante (pontos do gerador, do
+## mais longe para o mais perto, ciclando), já caçando o time e com
+## rota de sala em sala. Configurado antes de entrar na árvore,
+## igual aos membros do time.
+func _spawn_wave_enemy(index: int) -> void:
+	var enemy := (load(ENEMY_SCENE) as PackedScene).instantiate() \
+		as CharacterBody2D
+	enemy.name = "Wave%dEnemy%d" % [_wave, index + 1]
+	var spawn_cells := _generator.enemy_spawn_cells
+	var cell: Vector2i = spawn_cells[index % spawn_cells.size()] \
+		if not spawn_cells.is_empty() else _generator.team_spawn_cell
+	enemy.global_position = _generator.cell_to_world(cell) + Vector2(
+		_wave_rng.randf_range(-20.0, 20.0),
+		_wave_rng.randf_range(-20.0, 20.0))
+	enemy.selected_skin = _wave_rng.randi_range(1, 5)
+	var weapon := _wave_weapon()
+	var main_controller := enemy.get_node("MainController") as MainController
+	main_controller.starting_weapon_primary = weapon
+	main_controller.starting_weapon_secondary = weapon
+	var ai := enemy.get_node("EnemyAIComponenent") as EnemyAIComponenent
+	ai.attack_type = weapon.range_type
+	ai.always_target_player = true
+	ai.forced_target = hero
+	_live.add_child(enemy)
+
+func _wave_weapon() -> WeaponData:
+	var ranged_ratio := minf(wave_ranged_ratio_max,
+		wave_ranged_ratio_start + wave_ranged_ratio_growth * (_wave - 1))
+	if _wave_rng.randf() < ranged_ratio:
+		return load(ENEMY_WEAPONS["bow"])
+	var axe_ratio := minf(wave_axe_ratio_max,
+		wave_axe_ratio_start + wave_axe_ratio_growth * (_wave - 1))
+	return load(ENEMY_WEAPONS["axe" if _wave_rng.randf() < axe_ratio
+		else "sword"])
+
+## Atualiza a rota de cada inimigo vivo até a sala do membro vivo
+## mais perto (o time se move, a rota acompanha).
+func _refresh_enemy_routes() -> void:
+	if _generator == null:
+		return
+	for enemy in get_tree().get_nodes_in_group(&"enemies"):
+		var ai := enemy.get_node_or_null("EnemyAIComponenent") \
+			as EnemyAIComponenent
+		if ai == null:
+			continue
+		var target := _nearest_alive_member(enemy.global_position)
+		if target == null:
+			ai.route_points = []
+			continue
+		var route := _generator.room_route(
+			_generator.room_at_world(enemy.global_position),
+			_generator.room_at_world(target.global_position))
+		var points: Array[Vector2] = []
+		for i in range(1, route.size()):
+			points.append(_generator.room_center_world(route[i]))
+		ai.route_points = points
+
+func _nearest_alive_member(from: Vector2) -> Node2D:
+	var best: Node2D = null
+	var best_dist := INF
+	for member in members:
+		if member["rescued"]:
+			continue
+		var body := member["body"] as Node2D
+		var dist := from.distance_squared_to(body.global_position)
+		if dist < best_dist:
+			best_dist = dist
+			best = body
+	return best
+
+func _show_banner(text: String, seconds: float) -> void:
+	if _banner == null:
+		return
+	_banner.text = text
+	_banner.visible = true
+	_banner_left = seconds
 
 # --- Montar o time no laboratório ---
 
@@ -410,6 +608,17 @@ func _build_ui() -> void:
 		Engine.time_scale = ExpeditionState.game_speed
 		speed.text = "Velocidade: %dx" % int(ExpeditionState.game_speed))
 	buttons.add_child(speed)
+
+	_banner = Label.new()
+	_banner.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	_banner.position = Vector2(-200, 28)
+	_banner.size = Vector2(400, 64)
+	_banner.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_banner.add_theme_font_size_override("font_size", 44)
+	_banner.add_theme_color_override("font_outline_color", Color.BLACK)
+	_banner.add_theme_constant_override("outline_size", 8)
+	_banner.visible = false
+	layer.add_child(_banner)
 
 func _make_class_row(parent: Node, class_id: int) -> void:
 	var def := AdventurerClass.definition(class_id)
@@ -530,7 +739,7 @@ func _show_lab() -> void:
 	_refresh_lab_team()
 	get_tree().paused = true
 	if ExpeditionState.last_result.is_empty():
-		_lab_result.text = "Monte seu time de aventureiros e envie para a dungeon. Cada classe já nasce equipada e com comportamento próprio. Quem estiver prestes a morrer é teleportado de volta individualmente."
+		_lab_result.text = "Monte seu time de aventureiros e envie para a dungeon. Cada classe já nasce equipada e com comportamento próprio. Quem estiver prestes a morrer é teleportado de volta individualmente.\nDungeon procedural nova a cada expedição (seed %d), inimigos em ondas crescentes." % _dungeon_seed
 	else:
 		var r := ExpeditionState.last_result
 		var reason_text: String = {
@@ -538,11 +747,14 @@ func _show_lab() -> void:
 			"resgatados": "todo o time foi resgatado, um a um",
 			"recolhido": "você recolheu o time",
 		}.get(r.get("reason"), "a expedição terminou")
-		_lab_result.text = "Expedição %d encerrada: %s.\nTempo: %ds   Abates: %d   Resgatados: %d/%d\n%s\nTotal de abates: %d" % [
+		_lab_result.text = "Expedição %d encerrada: %s.\nTempo: %ds   Abates: %d   Resgatados: %d/%d\nOndas completadas: %d (chegou na %d)   Seed: %d\n%s\nTotal de abates: %d\nPróxima dungeon: seed %d" % [
 			ExpeditionState.expedition_number, reason_text,
 			int(r.get("time", 0.0)), int(r.get("kills", 0)),
 			int(r.get("rescued", 0)), int(r.get("team_size", members.size())),
-			r.get("team_hp", ""), ExpeditionState.total_kills]
+			int(r.get("waves_completed", 0)), int(r.get("wave_reached", 0)),
+			int(r.get("seed", 0)),
+			r.get("team_hp", ""), ExpeditionState.total_kills,
+			_dungeon_seed]
 
 func _update_hud() -> void:
 	_update_team_rows()
@@ -557,6 +769,7 @@ func _update_hud() -> void:
 		var bar := "#".repeat(clampi(int(score * 10.0), 0, 20))
 		lines.append("%s %.2f %s" % [HeroBrain.ACTION_LABELS[action], score, bar])
 	_hud_scores.text = "\n".join(lines)
-	_hud_status.text = "Expedição %d   %ds   Abates: %d   Resgatados: %d/%d" % [
-		ExpeditionState.expedition_number, int(_expedition_time), _kills,
-		_rescued_count, members.size()]
+	_hud_status.text = "Expedição %d   %ds   Onda %d   Inimigos: %d\nAbates: %d   Resgatados: %d/%d   Seed: %d" % [
+		ExpeditionState.expedition_number, int(_expedition_time), _wave,
+		_alive_enemy_count(), _kills,
+		_rescued_count, members.size(), _dungeon_seed]

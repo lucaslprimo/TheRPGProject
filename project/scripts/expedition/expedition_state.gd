@@ -23,3 +23,9 @@ var expedition_number: int = 0
 var total_kills: int = 0
 var last_result: Dictionary = {}
 var game_speed: float = 1.0
+
+## Seed da dungeon procedural: 0 = sorteia uma nova a cada cena.
+## Definir forced_seed reproduz um mapa específico (teste/debug ou
+## rejogar a seed que apareceu no relatório).
+var forced_seed: int = 0
+var last_seed: int = 0

@@ -9,6 +9,7 @@
 script = ExtResource("1_70mkl")
 damage = 30
 range_type = 1
+atk_speed = 0.2
 knockback_force = 1
 weapon_sound = ExtResource("4_cqvx8")
 weapon_hit_sound = ExtResource("2_dsxe1")

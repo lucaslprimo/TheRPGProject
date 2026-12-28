@@ -14,6 +14,15 @@ enum AIDecision {CHASE, ATTACK, IDLE}
 @export var attack_distance: float
 @export var awareness_range: Area2D
 
+## Modo expedição (idle): o inimigo já nasce sabendo quem é o alvo e
+## persegue/ataca o herói sem depender do range de detecção
+## (awareness_range). Desligado por padrão: no modo manual ele só reage
+## quando o player entra na área de awareness, como sempre foi.
+@export var always_target_player: bool = false
+
+## Alvo definido por quem spawnou (spawner), antes de entrar na árvore.
+var forced_target: Node2D
+
 var is_aiming = false
 
 var last_direction: Vector2 = Vector2.DOWN
@@ -27,6 +36,8 @@ var timer: Timer
 func _ready() -> void:
 	awareness_range.area_entered.connect(_something_in_area)
 	body = owner as Node2D
+	if forced_target != null:
+		target = forced_target
 	
 	timer = Timer.new()
 	add_child(timer)
@@ -41,6 +52,9 @@ func _something_in_area(_body: Area2D):
 		target = _body
 
 func process():
+	if always_target_player and (target == null or not is_instance_valid(target)):
+		# Sem range de detecção: o alvo é sempre o player/herói.
+		target = get_tree().get_first_node_in_group(&"players") as Node2D
 	if target:
 		last_direction = (target.global_position - body.global_position).normalized()
 		if body.global_position.distance_to(target.global_position) > attack_distance:

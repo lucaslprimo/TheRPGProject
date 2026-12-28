@@ -81,6 +81,46 @@ func _init() -> void:
 	print("decisao apos 2s: ", loop.brain.current_action, " scores=", loop.brain.current_scores)
 	check(not loop.brain.current_scores.is_empty(), "IA pontuando acoes ao vivo")
 
+	# 4) Inimigos do modo expedicao: sem range de deteccao, ja nascem com
+	# o heroi como alvo e perseguem mesmo de longe (fora do awareness).
+	var enemies := get_nodes_in_group(&"enemies")
+	check(not enemies.is_empty(), "inimigos spawnados na expedicao")
+	if not enemies.is_empty():
+		var far_enemy: Node2D = enemies[0]
+		var far_ai := far_enemy.get_node("EnemyAIComponenent") as EnemyAIComponenent
+		check(far_ai.always_target_player, "inimigo da expedicao sem range de deteccao")
+		check(far_ai.target != null, "inimigo ja spawna com o heroi como alvo")
+		# Bem longe do heroi (awareness antigo tem raio ~127).
+		far_enemy.global_position = loop.hero.global_position + Vector2(600, 0)
+		for i in 10:
+			await physics_frame
+		check(far_ai.last_decision == EnemyAIComponenent.AIDecision.CHASE,
+			"inimigo longe persegue o heroi (decisao=%s)" % far_ai.last_decision)
+		check(far_ai.get_movement_vector().x < 0.0,
+			"inimigo se move na direcao do heroi")
+
+	# 5) Heroi nao ataca inimigo morto: alvo limpo e decisao recalculada.
+	enemies = get_nodes_in_group(&"enemies")
+	if not enemies.is_empty():
+		var victim: Node2D = enemies[0]
+		victim.global_position = loop.hero.global_position + Vector2(30, 0)
+		for i in 20:
+			await physics_frame
+		check(loop.brain.target_enemy == victim,
+			"heroi mira o inimigo vivo mais perto")
+		(victim.get_node("HealthComponent") as HealthComponent).apply_damage(999)
+		for i in 20:
+			await physics_frame
+		check(loop.brain.target_enemy != victim,
+			"heroi limpa o alvo morto e recalcula a decisao")
+		check(loop.brain.target_enemy == null
+			or (loop.brain.target_enemy.get_node("HealthComponent") as HealthComponent).alive,
+			"novo alvo (se houver) esta vivo")
+		check(not victim.is_in_group(&"enemies"),
+			"corpo morto sai do grupo enemies")
+		check(not (victim.get_node("Hurtbox") as Area2D).monitorable,
+			"hurtbox do corpo morto desligada")
+
 	# Dano fatal -> resgate -> reload -> laboratorio com resultado.
 	loop.hero_health.apply_damage(999)
 	await process_frame

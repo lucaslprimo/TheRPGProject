@@ -58,6 +58,15 @@ func _enter_tree() -> void:
 		push_warning("ExpeditionManager: herói não encontrado na DungeonMap")
 		return
 	_wire_hero_controller()
+	# Neste modo os inimigos não têm range de detecção: spawnam já tendo
+	# o herói como alvo. No modo manual o spawner fica com o padrão
+	# desligado e vale o awareness de sempre.
+	for node in dungeon.find_children("*", "", true, false):
+		# Sem referenciar o tipo EnemySpawner aqui: assim não depende do
+		# cache de classes globais estar atualizado.
+		if "enemies_always_target_player" in node:
+			node.set("enemies_always_target_player", true)
+			node.set("player_target", hero)
 
 func _wire_hero_controller() -> void:
 	brain = HeroBrain.new()

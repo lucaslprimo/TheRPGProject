@@ -17,7 +17,9 @@ static func should_collide_with(
 static func flash(_sprite:Sprite2D, time = 0.2):
 	_sprite.modulate = Color(5,5,5)
 	await _sprite.get_tree().create_timer(time).timeout
-	_sprite.modulate = Color.WHITE
+	# O dono pode ter morrido/saído de cena durante o flash.
+	if is_instance_valid(_sprite):
+		_sprite.modulate = Color.WHITE
 
 
 static func shake(_sprite:Sprite2D, intensity := 1.0,time := 0.1):

@@ -703,5 +703,114 @@ func _init() -> void:
 	mage_bolt.queue_free()
 	await process_frame
 
+	# 13) Regressao do playtest de 28/12/2026: inimigos nao atacavam
+	# na arena (LOS acertava o corpo do alvo na layer Wall e o timer
+	# de mira do arqueiro reiniciava a cada frame) + flash de impacto.
+	loop.queue_free()
+	await process_frame
+	paused = false
+	Engine.time_scale = 1.0
+	state.forced_seed = 42
+	state.team_classes = [SkinManager.SkinHumanoid.WARRIOR,
+		SkinManager.SkinHumanoid.ARCHER,
+		SkinManager.SkinHumanoid.HEALER] as Array[int]
+	loop = scene.instantiate()
+	root.add_child(loop)
+	await process_frame
+	await process_frame
+
+	# Flash verde no aliado curado + explosao de particulas no impacto,
+	# tint restaurado depois.
+	var flash_ally: Dictionary = loop.members[1]
+	var flash_ally_health := flash_ally["health"] as HealthComponent
+	flash_ally_health.current_hp = 100
+	var flash_skin := (flash_ally["body"] as Node).get_node("Skin") as Sprite2D
+	var bursts_before := 0
+	for child in root.get_children():
+		if child is GPUParticles2D:
+			bursts_before += 1
+	var flash_bolt = rod_fx.projectile_scene.instantiate()
+	root.add_child(flash_bolt)
+	var flash_cp := flash_bolt.get_node("ProjectileComponent") as ProjectileComponent
+	flash_cp.healing = true
+	flash_cp.heal_amount = rod_fx.damage
+	flash_cp.damage = rod_fx.damage / 2
+	flash_cp.fx_texture = rod_fx.projectile_fx_texture
+	flash_cp.fx_color = rod_fx.projectile_fx_color
+	flash_cp.fx_frames = rod_fx.projectile_fx_frames
+	flash_cp._process_attack(
+		(flash_ally["body"] as Node).get_node("Hurtbox") as Hurtbox)
+	check(flash_skin.modulate.g > flash_skin.modulate.r
+			and flash_skin.modulate.g > 1.0,
+		"impacto de cura: aliado pisca verde (modulate=%s)" % flash_skin.modulate)
+	var bursts_after := 0
+	for child in root.get_children():
+		if child is GPUParticles2D and (child as GPUParticles2D).one_shot:
+			bursts_after += 1
+	check(bursts_after > bursts_before,
+		"impacto de cura: explosao de particulas no alvo")
+	flash_bolt.queue_free()
+	for i in 30:
+		await process_frame
+	check(flash_skin.modulate == Color.WHITE,
+		"flash de cura restaura o tint do aliado")
+
+	# Flash violeta no inimigo atingido pelo projetil do mage.
+	var dummy_enemy = (load("res://project/scenes/Enemy.tscn") as PackedScene) \
+		.instantiate()
+	root.add_child(dummy_enemy)
+	await process_frame
+	var dummy_skin := dummy_enemy.get_node("Skin") as Sprite2D
+	var mage_hit = wand_fx.projectile_scene.instantiate()
+	root.add_child(mage_hit)
+	var mage_hit_cp := mage_hit.get_node("ProjectileComponent") as ProjectileComponent
+	mage_hit_cp.damage = wand_fx.damage
+	mage_hit_cp.fx_texture = wand_fx.projectile_fx_texture
+	mage_hit_cp.fx_color = wand_fx.projectile_fx_color
+	mage_hit_cp.fx_frames = wand_fx.projectile_fx_frames
+	mage_hit_cp._process_attack(dummy_enemy.get_node("Hurtbox") as Hurtbox)
+	check(dummy_skin.modulate.b > dummy_skin.modulate.g
+			and dummy_skin.modulate.b > 1.0,
+		"impacto do mage: inimigo pisca violeta (modulate=%s)" % dummy_skin.modulate)
+	mage_hit.queue_free()
+	dummy_enemy.queue_free()
+	for i in 30:
+		await process_frame
+	await physics_frame
+
+	# Simulacao da arena com wave (~30s de jogo a 4x): arqueiros
+	# inimigos atiram, melee batem e o time toma dano.
+	loop._start_expedition()
+	Engine.time_scale = 4.0
+	var combat := {"melee": 0, "ranged": 0, "fired": 0, "hurt": 0}
+	var hooked := {}
+	for member in loop.members:
+		(member["health"] as HealthComponent).hurt.connect(
+			func(_v): combat["hurt"] += 1)
+	for frame in 450:
+		await physics_frame
+		for enemy in get_nodes_in_group(&"enemies"):
+			if hooked.has(enemy):
+				continue
+			hooked[enemy] = true
+			var enemy_ai := enemy.get_node("EnemyAIComponenent") \
+				as EnemyAIComponenent
+			var is_ranged := enemy_ai.attack_type == WeaponData.RangeType.RANGED
+			enemy_ai.attack.connect(func():
+				combat["ranged" if is_ranged else "melee"] += 1)
+			var enemy_shooting := enemy.get_node_or_null("ShootingComponent") \
+				as ShootingComponent
+			if enemy_shooting:
+				enemy_shooting.fired.connect(func(): combat["fired"] += 1)
+	Engine.time_scale = 1.0
+	print("combate inimigo na arena (~30s): ", combat)
+	check(combat["melee"] >= 3,
+		"inimigos melee atacam na arena (%d ataques)" % combat["melee"])
+	check(combat["fired"] >= 3,
+		"arqueiros inimigos atiram na arena (%d tiros)" % combat["fired"])
+	check(combat["hurt"] >= 3,
+		"time toma dano dos inimigos (%d hits)" % combat["hurt"])
+	state.forced_seed = 0
+
 	print("FALHAS: ", failures.size())
 	quit(1 if failures.size() > 0 else 0)

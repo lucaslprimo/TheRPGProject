@@ -355,9 +355,10 @@ func _init() -> void:
 	check(healer_brain.current_action != HeroBrain.ACTION_HEAL,
 		"sem aliado machucado, healer nao fica curando o nada")
 
-	# Projetil de cura: cura aliado em 40, dano em inimigo = metade.
+	# Cajado: cura de 30 (instantanea na IA; projetil so no manual),
+	# dano em inimigo = metade.
 	var rod := AdventurerClass.weapon(SkinManager.SkinHumanoid.HEALER)
-	check(rod.damage == 40 and rod.weapon_type == WeaponData.WeaponType.HEALING_ROD,
+	check(rod.damage == 30 and rod.weapon_type == WeaponData.WeaponType.HEALING_ROD,
 		"cajado de cura: valor unico de cura = 40")
 	var healer_body := loop.members[2]["body"] as Node2D
 	var shooting := healer_body.get_node("ShootingComponent") as ShootingComponent
@@ -371,8 +372,8 @@ func _init() -> void:
 	bolt_cp.heal_amount = rod.damage
 	bolt_cp.damage = rod.damage / 2
 	bolt_cp._process_attack(ally_hurtbox)
-	check(archer_health.current_hp == 140,
-		"projetil cura aliado em 40 (100 -> %d)" % archer_health.current_hp)
+	check(archer_health.current_hp == 130,
+		"projetil (manual) cura aliado em 30 (100 -> %d)" % archer_health.current_hp)
 	bolt.queue_free()
 	var enemies_now := get_nodes_in_group(&"enemies")
 	if not enemies_now.is_empty():
@@ -386,7 +387,7 @@ func _init() -> void:
 		bolt2_cp.heal_amount = rod.damage
 		bolt2_cp.damage = rod.damage / 2
 		bolt2_cp._process_attack(enemies_now[0].get_node("Hurtbox") as Hurtbox)
-		check(enemy_health.current_hp == 80,
+		check(enemy_health.current_hp == 85,
 			"projetil causa metade da cura em inimigo (100 -> %d)" % enemy_health.current_hp)
 		bolt2.queue_free()
 
@@ -860,7 +861,7 @@ func _init() -> void:
 	single_cp._process_attack(
 		(loop.members[1]["body"] as Node).get_node("Hurtbox") as Hurtbox)
 	single_cp._process_attack(overlap_enemy.get_node("Hurtbox") as Hurtbox)
-	check(single_ally_health.current_hp == 140
+	check(single_ally_health.current_hp == 130
 			and overlap_health.current_hp == 100,
 		"healer: so o primeiro alvo recebe (cura %d, inimigo %d)" % [
 			single_ally_health.current_hp, overlap_health.current_hp])
@@ -1098,7 +1099,7 @@ func _init() -> void:
 	pop_cp._process_attack((loop.members[1]["body"] as Node).get_node("Hurtbox") as Hurtbox)
 	pop_cp._process_attack(pop_enemy.get_node("Hurtbox") as Hurtbox)
 	var pops: Array = count_popups.call()
-	check(pops.size() == 1 and pops[0]["text"] == "+40"
+	check(pops.size() == 1 and pops[0]["text"] == "+30"
 			and (pops[0]["color"] as Color).g > (pops[0]["color"] as Color).r,
 		"popup: healer sobreposto gera 1 popup verde (%s)" % str(pops))
 	# Dano em alvo morto nao gera popup (sem efeito, sem numero).
@@ -1133,7 +1134,7 @@ func _init() -> void:
 	pops = count_popups.call()
 	var heal_still_green := false
 	for pop in pops:
-		if pop["text"] == "+40" and (pop["color"] as Color).g > (pop["color"] as Color).r:
+		if pop["text"] == "+30" and (pop["color"] as Color).g > (pop["color"] as Color).r:
 			heal_still_green = true
 	check(pops.size() == 3 and heal_still_green,
 		"popup: mage gera 1 por atingido e cura continua verde (%s)" % str(pops))
@@ -1196,6 +1197,139 @@ func _init() -> void:
 		"hud: sliders recolhidos no debug, foco/decisao visivel")
 	state.forced_seed = 0
 
+
+
+	# 16) Velocidades por classe + cast parado + cura instantanea
+	# (playtest 28/12/2026). Loop da secao 15: time W/A/H/M em
+	# expedicao, sem inimigos vivos, pausa de onda longa.
+	var speeds: Array[int] = []
+	for member in loop.members:
+		speeds.append((member["body"].get_node("MovementComponent")
+			as MovementComponent).max_speed)
+	check(speeds == [120, 165, 115, 115],
+		"velocidades por classe W/A/H/M = %s" % str(speeds))
+	check(speeds[1] > speeds[0] and speeds[0] > speeds[2]
+		and speeds[2] == speeds[3],
+		"ordem de velocidade: archer > warrior > healer = mage")
+	# So o projetil de cura conta: flecha do Archer em voo na cena
+	# viva nao e regressao da cura instantanea.
+	var count_projectiles := func() -> int:
+		var n := 0
+		for child in root.get_children():
+			if child.scene_file_path.ends_with("HealingBolt.tscn"):
+				n += 1
+		return n
+	var cast_healer: Dictionary = loop.members[2]
+	var cast_healer_body := cast_healer["body"] as Node2D
+	var cast_healer_brain := cast_healer["brain"] as HeroBrain
+	var cast_ally: Dictionary = loop.members[1]
+	var cast_ally_health := cast_ally["health"] as HealthComponent
+	for member in loop.members:
+		(member["health"] as HealthComponent).current_hp = \
+			(member["health"] as HealthComponent).max_hp
+		# Sem regen nesta secao: o numero tem que vir so do cast.
+		(member["health"] as HealthComponent).regen_enabled = false
+
+	# Healer no range: para, pose frame 23, cura instantanea apos
+	# ~1s, sem nenhum projetil viajando.
+	cast_ally_health.current_hp = 100
+	cast_healer_body.global_position = \
+		(cast_ally["body"] as Node2D).global_position + Vector2(-150, 0)
+	cast_healer_brain._attack_timer = 0.0
+	cast_healer_brain._decide()
+	check(cast_healer_brain.is_casting
+		and cast_healer_brain.current_action == HeroBrain.ACTION_HEAL,
+		"healer no range comeca o cast de cura")
+	var healer_pos_before := cast_healer_body.global_position
+	await create_timer(0.4).timeout
+	var healer_skin := cast_healer_body.get_node("Skin") as Sprite2D
+	check(cast_ally_health.current_hp == 100,
+		"cura nao acontece antes do fim do cast")
+	check(healer_skin.frame == 23,
+		"healer castando na pose do frame 23 (frame=%d)" % healer_skin.frame)
+	check(cast_healer_body.global_position.distance_to(healer_pos_before) < 2.0,
+		"healer parado durante o cast")
+	check(count_projectiles.call() == 0,
+		"cura instantanea: nenhum projetil viajando")
+	await create_timer(0.9).timeout
+	check(cast_ally_health.current_hp == 130,
+		"cura instantanea de 30 apos o cast (100 -> %d)"
+			% cast_ally_health.current_hp)
+	check(not cast_healer_brain.is_casting, "cast do healer terminou")
+
+	# Healer fora do range: nao cura de longe, se aproxima.
+	cast_ally_health.current_hp = 100
+	cast_healer_body.global_position = \
+		(cast_ally["body"] as Node2D).global_position + Vector2(-400, 0)
+	cast_healer_brain._attack_timer = 0.0
+	cast_healer_brain._decide()
+	var dist_before := cast_healer_body.global_position.distance_to(
+		(cast_ally["body"] as Node2D).global_position)
+	await create_timer(0.6).timeout
+	var dist_after := cast_healer_body.global_position.distance_to(
+		(cast_ally["body"] as Node2D).global_position)
+	check(cast_ally_health.current_hp == 100 and not cast_healer_brain.is_casting,
+		"healer fora do range nao cura de longe")
+	check(dist_after < dist_before - 30.0,
+		"healer se aproxima para entrar no range (%.0f -> %.0f)"
+			% [dist_before, dist_after])
+	cast_ally_health.current_hp = cast_ally_health.max_hp
+	cast_healer_brain._decide()
+
+	# Healer sem ninguem para curar: dano instantaneo menor em
+	# inimigo no range, tambem sem projetil.
+	var smite_dummy = (load("res://project/scenes/Enemy.tscn") as PackedScene) \
+		.instantiate()
+	smite_dummy.global_position = cast_healer_body.global_position + Vector2(120, 0)
+	root.add_child(smite_dummy)
+	await process_frame
+	var smite_health := smite_dummy.get_node("HealthComponent") as HealthComponent
+	smite_health.max_hp = 100
+	smite_health.current_hp = 100
+	cast_healer_brain._attack_timer = 0.0
+	cast_healer_brain._decide()
+	check(cast_healer_brain.is_casting, "healer casta dano sem aliado machucado")
+	await create_timer(1.3).timeout
+	check(smite_health.current_hp < 100 and count_projectiles.call() == 0,
+		"dano instantaneo do healer sem projetil (hp=%d)"
+			% smite_health.current_hp)
+	smite_dummy.queue_free()
+	await process_frame
+	(cast_healer["health"] as HealthComponent).current_hp = \
+		(cast_healer["health"] as HealthComponent).max_hp
+
+	# Mage: cast longo parado (frame 23), projétil so depois.
+	var cast_mage: Dictionary = loop.members[3]
+	var cast_mage_body := cast_mage["body"] as Node2D
+	var cast_mage_brain := cast_mage["brain"] as HeroBrain
+	var mage_dummy = (load("res://project/scenes/Enemy.tscn") as PackedScene) \
+		.instantiate()
+	mage_dummy.global_position = cast_mage_body.global_position + Vector2(140, 0)
+	root.add_child(mage_dummy)
+	await process_frame
+	var mage_dummy_health := mage_dummy.get_node("HealthComponent") \
+		as HealthComponent
+	mage_dummy_health.max_hp = 200
+	mage_dummy_health.current_hp = 200
+	var mage_fired := [0]
+	(cast_mage_body.get_node("ShootingComponent") as ShootingComponent) \
+		.fired.connect(func() -> void: mage_fired[0] += 1)
+	cast_mage_brain._attack_timer = 0.0
+	cast_mage_brain._decide()
+	check(cast_mage_brain.is_casting, "mage comeca o cast longo")
+	var mage_pos_before := cast_mage_body.global_position
+	await create_timer(0.8).timeout
+	var mage_skin := cast_mage_body.get_node("Skin") as Sprite2D
+	check(mage_fired[0] == 0, "mage nao solta projetil antes do fim do cast")
+	check(mage_skin.frame == 23,
+		"mage castando na pose do frame 23 (frame=%d)" % mage_skin.frame)
+	check(cast_mage_body.global_position.distance_to(mage_pos_before) < 3.0,
+		"mage parado durante o cast")
+	await create_timer(1.3).timeout
+	check(mage_fired[0] >= 1, "mage solta o projetil apos o cast de 1.6s")
+	mage_dummy.queue_free()
+	await process_frame
+	state.forced_seed = 0
 
 	print("FALHAS: ", failures.size())
 	quit(1 if failures.size() > 0 else 0)

@@ -87,10 +87,11 @@ func _reset(p_seed: int) -> void:
 	cell_room.clear()
 	enemy_spawn_cells.clear()
 
-## Arena: uma grande sala única, paredes no perímetro, time de um
-## lado (oeste) e inimigos entrando pelas bordas distantes (leste,
-## nordeste e sudeste) em waves. Mesmo contrato do BSP (rooms,
-## floor_cells, spawns, paint), então manager/IA não mudam.
+## Arena: uma grande sala única, paredes no perímetro, time no
+## centro e inimigos entrando por todas as bordas em waves
+## (playtest 28/12/2026: sem voltar para a esquerda entre ondas).
+## Mesmo contrato do BSP (rooms, floor_cells, spawns, paint),
+## então manager/IA não mudam.
 func generate_arena(p_seed: int) -> void:
 	_reset(p_seed)
 	is_arena = true
@@ -99,17 +100,20 @@ func generate_arena(p_seed: int) -> void:
 	room_graph[0] = []
 	_carve_rect(arena)
 	team_room = 0
-	team_spawn_cell = Vector2i(arena.position.x + 7, _center(arena).y)
+	team_spawn_cell = _center(arena)
 	_assign_cells_to_rooms()
-	# Bordas distantes: coluna leste inteira + fileiras norte/sul da
-	# metade leste, espaçadas para a wave não nascer empilhada.
+	# Todas as bordas, espaçadas para a wave não nascer empilhada:
+	# colunas oeste/leste + fileiras norte/sul, longe do centro.
 	var dist := bfs_distances(team_spawn_cell)
 	var candidates: Array[Vector2i] = []
+	var west_x := arena.position.x + 3
 	var east_x := arena.position.x + arena.size.x - 4
 	for y in range(arena.position.y + 3,
 			arena.position.y + arena.size.y - 3, 6):
+		candidates.append(Vector2i(west_x, y))
 		candidates.append(Vector2i(east_x, y))
-	for x in range(_center(arena).x, east_x, 8):
+	for x in range(arena.position.x + 6,
+			arena.position.x + arena.size.x - 6, 8):
 		candidates.append(Vector2i(x, arena.position.y + 3))
 		candidates.append(Vector2i(x, arena.position.y + arena.size.y - 4))
 	candidates.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:

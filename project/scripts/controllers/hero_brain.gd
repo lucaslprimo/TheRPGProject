@@ -56,15 +56,14 @@ const ACTION_LABELS := {
 @export var dodge_cooldown: float = 1.4
 @export var explore_bounds: float = 520.0
 ## Pontos de exploração (centros das salas da dungeon procedural,
-## definidos pelo ExpeditionManager). Vazio = arena: o líder fica na
-## posição inicial (home_point) e o time mantém formação, sem vagar.
+## definidos pelo ExpeditionManager). Vazio = arena: o líder fica
+## onde está e o time mantém formação ao redor dele, sem marchar de
+## volta para a posição inicial entre ondas (playtest 28/12/2026).
 var explore_points: Array[Vector2] = []
 ## Coesão do time (28/12/2026): um líder designado explora; os
 ## outros ocupam o slot de formação ao redor dele em vez de cada um
 ## ir para uma sala diferente (era o "time perdido" na procedural).
 var is_leader: bool = false
-var home_point: Vector2 = Vector2.ZERO
-var has_home_point: bool = false
 ## Slot de formação relativo ao líder (vem da classe).
 var formation_offset: Vector2 = Vector2.ZERO
 var _visited_explore: Dictionary = {}
@@ -492,8 +491,8 @@ func _execute(action: String, weapon: WeaponData, enemy_dist: float, item_dist: 
 ## de formação ao redor do líder (âncora) e para ao chegar — nada de
 ## vagar sozinho. O líder, na procedural, vai para a sala não
 ## visitada mais perto (exploração sistemática, sem sortear sala do
-## outro lado do mapa); na arena (sem explore_points), volta para a
-## posição inicial e aguarda as waves em formação.
+## outro lado do mapa); na arena (sem explore_points), fica onde
+## está aguardando a próxima onda, com o time em formação.
 func _execute_explore() -> void:
 	var anchor := _team_anchor()
 	if anchor != null:
@@ -504,13 +503,9 @@ func _execute_explore() -> void:
 			else Vector2.ZERO
 		return
 	if explore_points.is_empty():
-		if has_home_point:
-			_aim_pos = home_point + Vector2.RIGHT * 120.0
-			var to_home := home_point - body.global_position
-			_desired_move = to_home.normalized() \
-				if to_home.length() > 30.0 else Vector2.ZERO
-		else:
-			_desired_move = Vector2.ZERO
+		# Arena: aguardar no lugar (sem voltar para o spawn).
+		_aim_pos = body.global_position + Vector2.RIGHT * 120.0
+		_desired_move = Vector2.ZERO
 		return
 	# Líder na procedural: sala não visitada mais perto; ao chegar,
 	# marca visitada. Visitou todas: recomeça a ronda.

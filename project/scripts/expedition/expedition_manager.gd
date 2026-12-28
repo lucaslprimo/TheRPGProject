@@ -20,8 +20,8 @@ extends Node2D
 ## substituído pelo cenário gerado (DungeonGenerator), o spawner
 ## fixo e o item de arma do cenário são removidos, e os inimigos vêm
 ## em ondas crescentes. Cenário padrão por enquanto é a ARENA: uma
-## grande sala única com paredes no perímetro, time de um lado e
-## inimigos entrando pelas bordas distantes — para testar mecânicas
+## grande sala única com paredes no perímetro, time no centro e
+## inimigos entrando pelas bordas — para testar mecânicas
 ## sem a dungeon aleatória. A dungeon procedural BSP (salas +
 ## corredores por seed) continua no gerador: para voltar, mude
 ## `scenario_mode` abaixo para PROCEDURAL (único lugar). A seed
@@ -284,9 +284,9 @@ func _reposition_formation() -> void:
 		(member["body"] as Node2D).global_position = \
 			_spawn_origin + offset + Vector2(0, 20.0 * dup)
 
-## Líder + home + slots de formação: o primeiro Warrior lidera (ou
-## o primeiro membro, sem Warrior); todos conhecem a posição
-## inicial para aguardar em formação na arena. Duplicados da mesma
+## Líder + slots de formação: o primeiro Warrior lidera (ou o
+## primeiro membro, sem Warrior); na arena o time aguarda onde
+## estiver, em formação ao redor do líder. Duplicados da mesma
 ## classe ganham slot deslocado para não empilhar.
 func _assign_team_roles() -> void:
 	var leader: Dictionary = {}
@@ -304,8 +304,6 @@ func _assign_team_roles() -> void:
 	for member in members:
 		var member_brain := member["brain"] as HeroBrain
 		member_brain.is_leader = member == leader
-		member_brain.home_point = _spawn_origin
-		member_brain.has_home_point = true
 		var class_id: int = member["class_id"]
 		var dup: int = per_class.get(class_id, 0)
 		per_class[class_id] = dup + 1
@@ -897,7 +895,7 @@ func _show_lab() -> void:
 	get_tree().paused = true
 	if ExpeditionState.last_result.is_empty():
 		_lab_result.text = "Monte seu time de aventureiros e envie para a dungeon. Cada classe já nasce equipada e com comportamento próprio. Quem estiver prestes a morrer é teleportado de volta individualmente.\n%s, inimigos em ondas crescentes." % [
-			"Arena: grande sala única, inimigos entrando pelas bordas" \
+			"Arena: grande sala única, time no centro, inimigos entrando pelas bordas" \
 				if scenario_mode == ScenarioMode.ARENA else \
 				"Dungeon procedural nova a cada expedição (seed %d)" % _dungeon_seed]
 	else:

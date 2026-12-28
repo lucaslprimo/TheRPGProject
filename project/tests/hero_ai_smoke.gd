@@ -208,6 +208,65 @@ func _init() -> void:
 	wall2.queue_free()
 	await physics_frame
 
+	# 8) Movimento x mira separados (twin-stick).
+	# 8a) Manual: WASD move para um lado, mira para o outro; skill sai
+	# na direção da mira (mouse), não na do movimento.
+	var manual_body := CharacterBody2D.new()
+	manual_body.global_position = Vector2(8000, 8000)
+	var manual = load(
+		"res://project/scripts/humanoids/player/player_input_handler.gd").new()
+	manual_body.add_child(manual)
+	manual.owner = manual_body
+	root.add_child(manual_body)
+	await physics_frame
+	Input.action_press("move_right")
+	check(manual.get_movement_vector().x > 0.9,
+		"manual: WASD (move_right) move para a direita")
+	manual.has_aim_override = true
+	manual.aim_override_pos = manual_body.global_position + Vector2(-100, 0)
+	check(manual.get_aim_dir().x < -0.9,
+		"manual: mira oposta ao movimento (mouse a esquerda)")
+	check(manual.get_skill_dir().x < -0.9,
+		"manual: dash/skill sai na direcao da mira")
+	Input.action_release("move_right")
+	check(manual.get_movement_vector() == Vector2.ZERO,
+		"manual: soltar a tecla para o movimento")
+	manual_body.queue_free()
+
+	# 8b) IA: fugindo do inimigo (a direita), o corpo vai para a esquerda
+	# mas a mira e o tiro de cobertura vão para o inimigo; o dash de
+	# desvio afasta sem virar a mira para trás.
+	var brain2_body := CharacterBody2D.new()
+	brain2_body.global_position = Vector2(9000, 9000)
+	root.add_child(brain2_body)
+	var brain2 := HeroBrain.new()
+	brain2_body.add_child(brain2)
+	brain2.setup(brain2_body, null, null)
+	brain2.set_process(false) # decisões manuais via _execute abaixo
+	var foe := Node2D.new()
+	foe.global_position = brain2_body.global_position + Vector2(100, 0)
+	root.add_child(foe)
+	brain2.target_enemy = foe
+	var bow := WeaponData.new()
+	bow.range_type = WeaponData.RangeType.RANGED
+	var shots := [0]
+	brain2.attack.connect(func() -> void: shots[0] += 1)
+	brain2._execute(HeroBrain.ACTION_RETREAT, bow, 100.0, -1.0)
+	check(brain2._desired_move.x < -0.9,
+		"IA fugindo: movimento para longe do inimigo")
+	check(brain2.get_aim_dir().x > 0.9,
+		"IA fugindo: mira continua no inimigo (sem tiro para tras)")
+	check(shots[0] == 1,
+		"IA fugindo com arco: atira de cobertura no inimigo")
+	brain2._execute(HeroBrain.ACTION_DODGE, bow, 100.0, -1.0)
+	check(brain2.get_skill_dir().x < -0.9,
+		"IA desvio: dash afasta do inimigo")
+	check(brain2.get_aim_dir().x > 0.9,
+		"IA desvio: mira nao vira para tras por causa do dash")
+	brain2_body.queue_free()
+	foe.queue_free()
+	await physics_frame
+
 	# Dano fatal -> resgate -> reload -> laboratorio com resultado.
 	loop.hero_health.apply_damage(999)
 	await process_frame

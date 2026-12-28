@@ -86,7 +86,12 @@ func _make_particles(burst: bool) -> GPUParticles2D:
 	particles.one_shot = burst
 	particles.explosiveness = 0.9 if burst else 0.0
 	particles.local_coords = false
-	particles.z_index = 5
+	# Acima dos sprites de personagem (feedback 28/12/2026): os
+	# personagens vivem sob a layer "Live" (z_index 10, y-sort) da
+	# DungeonMap, entao z baixo aqui deixava magia/cura por baixo
+	# deles, igual ao sangue (que continua embaixo, Blood z -10).
+	particles.z_index = 50
+	particles.z_as_relative = false
 	var material := ParticleProcessMaterial.new()
 	material.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
 	material.emission_sphere_radius = 4.0

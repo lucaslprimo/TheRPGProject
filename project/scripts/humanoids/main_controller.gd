@@ -63,6 +63,9 @@ func _equip_weapon(_weapon: WeaponData):
 			rangedcp.healing = _weapon.weapon_type == WeaponData.WeaponType.HEALING_ROD
 			if _weapon.projectile_scene:
 				rangedcp.projectile = _weapon.projectile_scene
+			rangedcp.fx_texture = _weapon.projectile_fx_texture
+			rangedcp.fx_color = _weapon.projectile_fx_color
+			rangedcp.fx_frames = _weapon.projectile_fx_frames
 	
 	if player_ui:
 		player_ui.update_primary_slot(_weapon)

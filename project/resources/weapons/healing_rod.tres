@@ -1,9 +1,10 @@
-[gd_resource type="Resource" script_class="WeaponData" load_steps=6 format=3]
+[gd_resource type="Resource" script_class="WeaponData" load_steps=7 format=3]
 
 [ext_resource type="Script" uid="uid://by0h3dfosnska" path="res://project/scripts/resources/weapon_data.gd" id="1_wd"]
 [ext_resource type="Texture2D" uid="uid://b65ify4rndqd2" path="res://project/assets/Weapons/Fishing Rod/Sprite.png" id="2_sprite"]
 [ext_resource type="AudioStream" uid="uid://csqhi5qxp4e05" path="res://project/assets/audio/sfx/Magic & Skill/Heal2.wav" id="3_snd"]
 [ext_resource type="AudioStream" uid="uid://dmhi2crwbb5u1" path="res://project/assets/audio/sfx/Magic & Skill/Heal.wav" id="4_hit"]
+[ext_resource type="Texture2D" path="res://project/assets/Particle/Spark.png" id="6_fx"]
 [ext_resource type="PackedScene" path="res://project/scenes/HealingBolt.tscn" id="5_proj"]
 
 [resource]
@@ -19,3 +20,6 @@ sprite = ExtResource("2_sprite")
 name = "Healing Rod"
 description = "Cura aliados em 40; em inimigos causa metade (20)"
 metadata/_custom_type_script = "uid://by0h3dfosnska"
+projectile_fx_texture = ExtResource("6_fx")
+projectile_fx_color = Color(0.45, 1, 0.55, 1)
+projectile_fx_frames = 7

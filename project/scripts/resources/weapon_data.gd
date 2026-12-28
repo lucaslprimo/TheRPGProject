@@ -29,3 +29,10 @@ enum WeaponType {
 ## Projétil próprio da arma ranged (ex.: cajado de cura, varinha).
 ## Vazio = projétil padrão do ShootingComponent (flecha).
 @export var projectile_scene: PackedScene
+## FX de partículas do projétil (trilha + explosão no impacto).
+## Ponto de troca fácil: trocar textura/cor aqui muda o efeito sem
+## mexer em cena nem código. Vazio = sem partículas.
+@export var projectile_fx_texture: Texture2D
+@export var projectile_fx_color: Color = Color.WHITE
+## Frames horizontais da textura de FX (spritesheet animada).
+@export var projectile_fx_frames: int = 1

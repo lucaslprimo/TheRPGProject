@@ -19,6 +19,11 @@ var damage_
 ## nesse valor e causa metade em inimigos.
 var healing: bool = false
 
+## FX de partículas do projétil (vem da WeaponData equipada).
+var fx_texture: Texture2D
+var fx_color: Color = Color.WHITE
+var fx_frames: int = 1
+
 var is_aiming = false
 
 signal not_ready_to_shoot()
@@ -70,6 +75,9 @@ func fire(direction: Vector2):
 		else:
 			projcp.damage = final_damage
 		projcp.knockback_force = final_knockback
+		projcp.fx_texture = fx_texture
+		projcp.fx_color = fx_color
+		projcp.fx_frames = fx_frames
 		# Máscara por facção: projétil de player não acerta player
 		# (exceto cura, que precisa acertar aliado) e vice-versa.
 		var hitbox := p_instance.get_node_or_null("HitBox") as Area2D

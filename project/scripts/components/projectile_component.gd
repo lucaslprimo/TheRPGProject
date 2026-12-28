@@ -19,12 +19,24 @@ var source: Node2D
 var healing: bool = false
 var heal_amount: int = 0
 
+## FX de partículas (trilha + impacto), configurado pela arma
+## (WeaponData.projectile_fx_*). Sem textura = sem partículas.
+var fx_texture: Texture2D
+var fx_color: Color = Color.WHITE
+var fx_frames: int = 1
+## Frames horizontais do sprite do projétil (spritesheet animada,
+## ex.: Magic/Spirit). 1 = sprite parado.
+@export var sprite_frames: int = 1
+var _sprite_time: float = 0.0
+
 signal lifetime_over()
 signal collided(body:Node2D, damage:int)
 
 func _ready() -> void:
 	hitbox.on_hit.connect(_process_attack)
-	
+	if fx_texture:
+		owner.add_child(_make_particles(false))
+
 	timer = Timer.new()
 	add_child(timer)
 	timer.timeout.connect(_on_timer_timeout)
@@ -32,9 +44,56 @@ func _ready() -> void:
 	timer.one_shot = true
 	timer.start()
 	
-func _physics_process(_delta: float) -> void:
+func _physics_process(delta: float) -> void:
 	if owner:
 		owner.position += direction * speed
+	if sprite_frames > 1 and owner:
+		_sprite_time += delta
+		var sprite := owner.get_node_or_null("Sprite2D") as Sprite2D
+		if sprite:
+			sprite.frame = int(_sprite_time * 10.0) % sprite_frames
+
+## Partículas do FX: trilha contínua atrás do projétil ou explosão
+## única no impacto (cura sobe, dano espalha).
+func _make_particles(burst: bool) -> GPUParticles2D:
+	var particles := GPUParticles2D.new()
+	particles.texture = fx_texture
+	particles.amount = 20 if burst else 16
+	particles.lifetime = 0.65 if burst else 0.45
+	particles.one_shot = burst
+	particles.explosiveness = 0.9 if burst else 0.0
+	particles.local_coords = false
+	particles.z_index = 5
+	var material := ParticleProcessMaterial.new()
+	material.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
+	material.emission_sphere_radius = 4.0
+	material.direction = Vector3(0, -1, 0) if healing else Vector3(0, 0, 0)
+	material.spread = 180.0
+	material.initial_velocity_min = 18.0 if burst else 2.0
+	material.initial_velocity_max = 55.0 if burst else 10.0
+	material.gravity = Vector3(0, -45, 0) if healing else Vector3.ZERO
+	material.damping_min = 30.0
+	material.damping_max = 60.0
+	material.scale_min = 0.7
+	material.scale_max = 1.3
+	material.color = fx_color
+	particles.process_material = material
+	if fx_frames > 1:
+		var canvas_material := CanvasItemMaterial.new()
+		canvas_material.particles_animation = true
+		canvas_material.particles_anim_h_frames = fx_frames
+		canvas_material.particles_anim_v_frames = 1
+		particles.material = canvas_material
+	return particles
+
+func _spawn_impact_fx() -> void:
+	if not fx_texture or owner == null:
+		return
+	var burst := _make_particles(true)
+	burst.global_position = owner.global_position
+	get_tree().root.add_child(burst)
+	burst.emitting = true
+	get_tree().create_timer(1.2).timeout.connect(burst.queue_free)
 
 func _on_timer_timeout() -> void:
 	if owner:
@@ -56,6 +115,7 @@ func _process_attack(body:Hurtbox):
 	var tween = create_tween()
 	tween.tween_property(arrowSprite, "modulate:a", 0, 0.5).set_delay(1)
 	timer.wait_time = 2
+	_spawn_impact_fx()
 	play_hit_sound()
 	self.get_parent().call_deferred("reparent", body.get_parent())
 	

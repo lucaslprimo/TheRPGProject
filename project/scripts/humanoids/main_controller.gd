@@ -48,7 +48,7 @@ func _equip_weapon(_weapon: WeaponData):
 		equipment_ctrl.swap_weapon()
 		if player_ui:
 			player_ui.swap_slots()
-	else:
+	elif equipment_ctrl.get_selected_weapon() != _weapon:
 		_drop_weapon(equipment_ctrl.get_selected_weapon())
 	
 	equipment_ctrl.equip_new_weapon(_weapon)
@@ -72,7 +72,7 @@ func _drop_weapon(_weapon: WeaponData):
 		var drop: Item = item_drop_template.instantiate()
 		drop.data = _weapon
 		drop.global_position = owner.global_position
-		get_tree().root.add_child(drop)
+		get_tree().root.add_child.call_deferred(drop)
 
 func _on_interact() -> void:
 	var item = collectorcp.pickup()

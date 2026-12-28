@@ -267,15 +267,125 @@ func _init() -> void:
 	foe.queue_free()
 	await physics_frame
 
-	# Dano fatal -> resgate -> reload -> laboratorio com resultado.
-	loop.hero_health.apply_damage(999)
-	await process_frame
-	await process_frame
+	# 9) Time por classe: skins/armas/HP, healer, sem coleta, resgate
+	# individual e painel do time.
+	loop.queue_free()
 	await process_frame
 	var state = root.get_node_or_null("ExpeditionState")
+	var team: Array[int] = [SkinManager.SkinHumanoid.WARRIOR,
+		SkinManager.SkinHumanoid.ARCHER, SkinManager.SkinHumanoid.HEALER,
+		SkinManager.SkinHumanoid.MAGE]
+	state.team_classes = team
+	loop = scene.instantiate()
+	root.add_child(loop)
+	await process_frame
+	await process_frame
+	check(loop.members.size() == 4, "time spawna com 4 membros")
+	var expected_hp := [320, 180, 170, 160]
+	var expected_weapon := ["Normal Sword", "Regular Bow", "Healing Rod", "Mage Wand"]
+	var team_ok := true
+	for i in 4:
+		var m: Dictionary = loop.members[i]
+		var m_health := m["health"] as HealthComponent
+		var m_weapon = (m["body"].get_node("EquipmentCtrl") as EquipmentController).get_selected_weapon()
+		if m_health.max_hp != expected_hp[i] or m_health.current_hp != expected_hp[i]:
+			team_ok = false
+		if m_weapon == null or m_weapon.name != expected_weapon[i]:
+			team_ok = false
+		if (m["body"] as HumanoidBase).selected_skin != [2, 1, 3, 4][i]:
+			team_ok = false
+	check(team_ok, "classes com skin, arma pre-equipada e HP corretos")
+	var warrior_health := loop.members[0]["health"] as HealthComponent
+	warrior_health.apply_damage(50) # hit tipico mais forte (machado)
+	check(warrior_health.alive and warrior_health.current_hp == 270,
+		"warrior nao morre com um hit tipico (HP 320 -> 270)")
+	warrior_health.current_hp = warrior_health.max_hp
+	check(loop._hud_rows.size() == 4, "painel do time reflete os 4 membros")
+	loop._start_expedition()
+	for i in 30:
+		await physics_frame
+	check(get_nodes_in_group(&"adventurers").size() == 4,
+		"4 aventureiros vivos na dungeon")
+	var healer_brain := loop.members[2]["brain"] as HeroBrain
+	check(not healer_brain.can_collect, "aventureiro nao coleta arma do cenario")
+	var collect_scores := HeroBrain.compute_scores(
+		{"hp_ratio": 1.0, "enemy_dist": -1.0, "item_dist": 10.0,
+		 "unarmed": true, "collect_allowed": false}, healer_brain.weights)
+	check(collect_scores[HeroBrain.ACTION_COLLECT] == 0.0,
+		"score de coleta zerado para aventureiro equipado")
+
+	# Healer prioriza o aliado mais machucado e mira nele.
+	var archer_health := loop.members[1]["health"] as HealthComponent
+	archer_health.current_hp = 60 # 180 -> faltando 67%
+	warrior_health.current_hp = 200 # 320 -> faltando 37%
+	healer_brain._decide()
+	check(healer_brain.target_ally == loop.members[1]["body"],
+		"healer escolhe o aliado mais necessitado")
+	check(healer_brain.current_action == HeroBrain.ACTION_HEAL,
+		"healer decide curar (acao=%s)" % healer_brain.current_action)
+	check(healer_brain.get_aim_pos() == (loop.members[1]["body"] as Node2D).global_position,
+		"healer mira no aliado machucado")
+	# Sem aliado machucado, volta a cacar/atacar inimigo.
+	archer_health.current_hp = archer_health.max_hp
+	warrior_health.current_hp = warrior_health.max_hp
+	healer_brain._decide()
+	check(healer_brain.current_action != HeroBrain.ACTION_HEAL,
+		"sem aliado machucado, healer nao fica curando o nada")
+
+	# Projetil de cura: cura aliado em 40, dano em inimigo = metade.
+	var rod := AdventurerClass.weapon(SkinManager.SkinHumanoid.HEALER)
+	check(rod.damage == 40 and rod.weapon_type == WeaponData.WeaponType.HEALING_ROD,
+		"cajado de cura: valor unico de cura = 40")
+	var healer_body := loop.members[2]["body"] as Node2D
+	var shooting := healer_body.get_node("ShootingComponent") as ShootingComponent
+	check(shooting.healing, "shooting do healer em modo cura")
+	archer_health.current_hp = 100
+	var ally_hurtbox := (loop.members[1]["body"] as Node).get_node("Hurtbox") as Hurtbox
+	var bolt = rod.projectile_scene.instantiate()
+	root.add_child(bolt)
+	var bolt_cp := bolt.get_node("ProjectileComponent") as ProjectileComponent
+	bolt_cp.healing = true
+	bolt_cp.heal_amount = rod.damage
+	bolt_cp.damage = rod.damage / 2
+	bolt_cp._process_attack(ally_hurtbox)
+	check(archer_health.current_hp == 140,
+		"projetil cura aliado em 40 (100 -> %d)" % archer_health.current_hp)
+	bolt.queue_free()
+	var enemies_now := get_nodes_in_group(&"enemies")
+	if not enemies_now.is_empty():
+		var enemy_health := enemies_now[0].get_node("HealthComponent") as HealthComponent
+		enemy_health.max_hp = 100
+		enemy_health.current_hp = 100
+		var bolt2 = rod.projectile_scene.instantiate()
+		root.add_child(bolt2)
+		var bolt2_cp := bolt2.get_node("ProjectileComponent") as ProjectileComponent
+		bolt2_cp.healing = true
+		bolt2_cp.heal_amount = rod.damage
+		bolt2_cp.damage = rod.damage / 2
+		bolt2_cp._process_attack(enemies_now[0].get_node("Hurtbox") as Hurtbox)
+		check(enemy_health.current_hp == 80,
+			"projetil causa metade da cura em inimigo (100 -> %d)" % enemy_health.current_hp)
+		bolt2.queue_free()
+
+	# Resgate individual: warrior cai, time continua; todos caem, acaba.
+	warrior_health.apply_damage(999)
+	await process_frame
+	check(loop.members[0]["rescued"] and loop._in_expedition,
+		"resgate individual: warrior sai, expedicao continua")
+	check(not (loop.members[0]["body"] as Node).is_in_group(&"players"),
+		"resgatado sai do grupo players (inimigos trocam de alvo)")
+	for i in [1, 2, 3]:
+		(loop.members[i]["health"] as HealthComponent).apply_damage(999)
+		await process_frame
+	await process_frame
+	await process_frame
 	check(state != null and not state.last_result.is_empty(),
-		"resultado da expedicao registrado apos resgate")
-	check(state.last_result.get("reason") == "resgatado", "motivo do fim = resgatado")
+		"resultado da expedicao registrado apos resgate do time")
+	check(state.last_result.get("reason") == "resgatados",
+		"motivo do fim = resgatados (todos, um a um)")
+	check(state.last_result.get("rescued") == 4
+		and state.last_result.get("team_size") == 4,
+		"relatorio reflete o time (4 resgatados de 4)")
 
 	print("FALHAS: ", failures.size())
 	quit(1 if failures.size() > 0 else 0)

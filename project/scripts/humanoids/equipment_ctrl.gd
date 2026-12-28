@@ -5,6 +5,12 @@ const PICKUP_TEXT := "[F] to pickup "
 const MAX_WEAPON_SLOTS := 2
 
 @export var weapon_skin:Sprite2D
+## Sprite da arma na mão durante a mira ranged (nó RangedWeapon).
+## Sem isto ele ficava com a textura fixa de arco da cena, mesmo
+## com cajado/varinha equipados.
+@export var ranged_weapon_skin:Sprite2D
+## Flecha desenhada na mira; só faz sentido com arco.
+@export var arrow_skin:Sprite2D
 @export var ui_pickup:Label
 
 @export var weapon_audio_player:AudioStreamPlayer2D
@@ -36,6 +42,11 @@ func equip_new_weapon(weapon:WeaponData):
 	weapon_animation.speed_scale = weapon.atk_speed
 	weapon_skin.texture = weapon.sprite
 	weapon_skin.flip_v = weapon.flip_v
+	if ranged_weapon_skin:
+		ranged_weapon_skin.texture = weapon.sprite
+		ranged_weapon_skin.flip_v = weapon.flip_v
+	if arrow_skin:
+		arrow_skin.visible = weapon.weapon_type == WeaponData.WeaponType.BOW
 	weapon_audio_player.stream = weapon.weapon_sound
 	weapon_hit_player.stream = weapon.weapon_hit_sound
 	

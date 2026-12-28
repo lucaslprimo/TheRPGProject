@@ -11,7 +11,10 @@ var is_aiming = false
 func enter():
 	state_machine.movcp.apply_slow(0.8)
 	weapon_node.visible = true
-	arrow_sprite.visible = true
+	# Flecha desenhada na mira só com arco; cajado/varinha miram sem ela.
+	arrow_sprite.visible = not atkcp.healing \
+		and atkcp.projectile != null \
+		and atkcp.projectile.resource_path.ends_with("Arrow.tscn")
 	state_machine.input_handler.attack_release.connect(_start_fire_anim)
 	_aim_attack()
 

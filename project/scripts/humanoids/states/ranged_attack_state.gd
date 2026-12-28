@@ -35,8 +35,16 @@ func process(_delta: float):
 	
 func check_input_vector():
 	var input_vector = state_machine.input_handler.get_movement_vector()
-	
+
 	return input_vector
+
+## Movimento e mira separados: dá para andar (devagar, pelo slow de mira)
+## enquanto mira/atira — fugindo de costas para o movimento, atirando na
+## direção da mira. Inimigo ranged não muda: o vetor dele é ZERO atacando.
+func physics_process(_delta: float):
+	if owner is CharacterBody2D:
+		owner.velocity = state_machine.movcp.get_velocity(check_input_vector())
+		owner.move_and_slide()
 	
 func _fire_attack():
 	state_machine.animator.attack_animation_finished.disconnect(_fire_attack)

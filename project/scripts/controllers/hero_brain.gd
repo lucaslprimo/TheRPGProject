@@ -15,6 +15,12 @@ extends InputHandler
 ## A ação de maior pontuação vence. `current_action` e `current_scores`
 ## ficam expostos para o HUD mostrar o "pensamento" ao vivo.
 ##
+## Movimento e mira são independentes: o corpo segue a decisão +
+## steering, mas a mira fica no inimigo vivo atual mesmo fugindo (com
+## arco, ele atira de cobertura enquanto recua — nada de tiro para trás
+## por artefato de direção). A skill tem direção própria: o dash de
+## desvio aponta para a fuga sem virar a mira para longe do inimigo.
+##
 ## A decisão escolhe a direção desejada; uma camada de steering local
 ## (só do controlador IA, o modo manual não muda) refina essa direção a
 ## cada physics frame: fuga em zigue-zague para não ser alvo fácil de
@@ -95,6 +101,8 @@ var _flee_phase: float = 0.0
 var _slide_sign: float = 1.0
 var _was_wall_contact: bool = false
 var _aim_pos: Vector2 = Vector2.ZERO
+## Direção da próxima skill (dash de desvio = fuga). ZERO = segue a mira.
+var _skill_dir: Vector2 = Vector2.ZERO
 var _decision_timer: float = 0.0
 var _attack_timer: float = 0.0
 var _dodge_timer: float = 0.0
@@ -118,6 +126,7 @@ func set_active(value: bool) -> void:
 		_move_vector = Vector2.ZERO
 		_desired_move = Vector2.ZERO
 		_fleeing = false
+		_skill_dir = Vector2.ZERO
 
 func _process(delta: float) -> void:
 	if not _active or body == null:
@@ -369,16 +378,22 @@ func _execute(action: String, weapon: WeaponData, enemy_dist: float, item_dist: 
 				_try_attack(ranged)
 		ACTION_RETREAT, ACTION_RECOVER:
 			if target_enemy:
-				_aim_pos = target_enemy.global_position
+				# Corpo foge, mira fica no inimigo: com arco ele atira de
+				# cobertura na direção do inimigo enquanto recua (se o
+				# mago não zerou a agressividade). Melee não ataca fugindo.
 				_desired_move = (body.global_position - target_enemy.global_position).normalized()
+				var ranged := weapon != null and weapon.range_type == WeaponData.RangeType.RANGED
+				if ranged and enemy_dist <= ranged_attack_range \
+						and weights.get("aggression", 1.0) > 0.05:
+					_try_attack(true)
 			else:
 				_desired_move = Vector2.ZERO
 		ACTION_DODGE:
 			if target_enemy:
 				var away := (body.global_position - target_enemy.global_position).normalized()
-				# A skill usa get_aim_dir() como direção: mira para longe
-				# do inimigo para o dash ser de fuga, não de avanço.
-				_aim_pos = body.global_position + away * 100.0
+				# Dash de desvio tem direção própria (fuga); a mira
+				# continua no inimigo, sem virar para trás.
+				_skill_dir = away
 				_desired_move = away
 				_dodge_timer = dodge_cooldown
 				skill.emit("dash")
@@ -444,15 +459,28 @@ func get_movement_vector() -> Vector2:
 	return _move_vector if _active else Vector2.ZERO
 
 func get_aim_pos() -> Vector2:
+	# Mira viva: inimigo atual (vivo) tem prioridade em qualquer ação,
+	# inclusive fugindo/coletando. Sem inimigo, vale o ponto da decisão
+	# (item, ponto de exploração).
+	if target_enemy != null and _is_alive(target_enemy):
+		return target_enemy.global_position
 	return _aim_pos
 
 func get_aim_dir() -> Vector2:
 	if body == null:
 		return Vector2.ZERO
-	var dir := _aim_pos - body.global_position
+	# Sempre a partir da mira viva (get_aim_pos), nunca do _aim_pos velho
+	# da última decisão — era daí que saía tiro para trás.
+	var dir := get_aim_pos() - body.global_position
 	return dir.normalized() if dir.length() > 0.01 else Vector2.DOWN
+
+## Direção da skill: a que a decisão preparou (desvio = fuga);
+## sem preparo, segue a mira como no manual.
+func get_skill_dir() -> Vector2:
+	return _skill_dir if _skill_dir != Vector2.ZERO else get_aim_dir()
 
 func reset_movement() -> void:
 	_move_vector = Vector2.ZERO
 	_desired_move = Vector2.ZERO
 	_fleeing = false
+	_skill_dir = Vector2.ZERO

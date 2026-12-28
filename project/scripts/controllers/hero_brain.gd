@@ -86,6 +86,11 @@ func set_active(value: bool) -> void:
 func _process(delta: float) -> void:
 	if not _active or body == null:
 		return
+	# Alvo morreu (ou sumiu): limpa na hora e força uma nova decisão no
+	# próximo frame, para nunca continuar mirando/atacando um corpo morto.
+	if target_enemy != null and not _is_alive(target_enemy):
+		target_enemy = null
+		_decision_timer = 0.0
 	_attack_timer -= delta
 	_dodge_timer -= delta
 	_explore_timer -= delta
@@ -162,14 +167,14 @@ static func best_action(scores: Dictionary) -> String:
 	return best
 
 func _decide() -> void:
-	target_enemy = _nearest_in_group(&"enemies")
+	target_enemy = _nearest_in_group(&"enemies", true)
 	target_item = _nearest_in_group(&"items")
 	var enemy_dist := -1.0
 	var enemies_near := 0
 	if target_enemy:
 		enemy_dist = body.global_position.distance_to(target_enemy.global_position)
 		for enemy in get_tree().get_nodes_in_group(&"enemies"):
-			if is_instance_valid(enemy) and enemy is Node2D:
+			if is_instance_valid(enemy) and enemy is Node2D and _is_alive(enemy):
 				if body.global_position.distance_to(enemy.global_position) < danger_radius + 40.0:
 					enemies_near += 1
 	var item_dist := -1.0
@@ -253,13 +258,23 @@ func _try_attack(ranged: bool) -> void:
 	if ranged:
 		_release_timer = ranged_aim_time
 
-func _nearest_in_group(group: StringName) -> Node2D:
+## Vivo = instância válida e, se tiver HealthComponent, ainda não morreu.
+## Sem HealthComponent (ex.: item), conta como "vivo"/válido.
+static func _is_alive(node: Node) -> bool:
+	if not is_instance_valid(node):
+		return false
+	var health := node.get_node_or_null("HealthComponent") as HealthComponent
+	return health == null or health.alive
+
+func _nearest_in_group(group: StringName, require_alive: bool = false) -> Node2D:
 	var best: Node2D = null
 	var best_dist := perception_range
 	for node in get_tree().get_nodes_in_group(group):
 		if not is_instance_valid(node) or not (node is Node2D):
 			continue
 		if node == body:
+			continue
+		if require_alive and not _is_alive(node):
 			continue
 		var dist: float = body.global_position.distance_to(node.global_position)
 		if dist < best_dist:

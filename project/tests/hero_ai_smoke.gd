@@ -121,6 +121,93 @@ func _init() -> void:
 		check(not (victim.get_node("Hurtbox") as Area2D).monitorable,
 			"hurtbox do corpo morto desligada")
 
+	# 6) Fuga em zigue-zague: componente lateral varia com o tempo (nao e
+	# linha reta) sem perder o afastamento geral.
+	var away := Vector2.RIGHT
+	var laterals: Array[float] = []
+	var keeps_away := true
+	for i in 24:
+		var dir := HeroBrain.flee_direction(away, float(i) * 0.1, 0.65, 1.1, 0.0)
+		laterals.append(dir.y)
+		if dir.dot(away) < 0.5:
+			keeps_away = false
+	check(keeps_away, "fuga mantem o afastamento geral (dot > 0.5)")
+	check(laterals.max() > 0.3 and laterals.min() < -0.3,
+		"fuga tem componente lateral variavel dos dois lados (zigue-zague)")
+
+	# 7) Parede na fuga: desliza ao longo dela em vez de ficar preso
+	# empurrando. Cena minima longe da dungeon: parede vertical a direita,
+	# heroi fugindo direto para ela.
+	var wall := StaticBody2D.new()
+	wall.collision_layer = 1 # layer "Wall"
+	wall.collision_mask = 0
+	var wall_shape := CollisionShape2D.new()
+	var wall_rect := RectangleShape2D.new()
+	wall_rect.size = Vector2(16, 600)
+	wall_shape.shape = wall_rect
+	wall.add_child(wall_shape)
+	wall.global_position = Vector2(5040, 5000)
+	root.add_child(wall)
+
+	var runner := CharacterBody2D.new()
+	runner.motion_mode = CharacterBody2D.MOTION_MODE_FLOATING
+	var runner_shape := CollisionShape2D.new()
+	var runner_circle := CircleShape2D.new()
+	runner_circle.radius = 6.0
+	runner_shape.shape = runner_circle
+	runner.add_child(runner_shape)
+	runner.global_position = Vector2(5000, 5000)
+	root.add_child(runner)
+
+	var brain := HeroBrain.new()
+	runner.add_child(brain)
+	brain.setup(runner, null, null)
+	brain.set_process(false) # sem decisoes: so o steering manda aqui
+	brain._desired_move = Vector2.RIGHT
+	brain._fleeing = true
+	var start_pos := runner.global_position
+	for i in 120: # ~2s fugindo contra a parede
+		await physics_frame
+		runner.velocity = brain.get_movement_vector() * 100.0
+		runner.move_and_slide()
+	print("fuga contra parede: de ", start_pos, " para ", runner.global_position)
+	check(runner.global_position.x < 5032.0,
+		"heroi nao atravessa a parede (x=%.1f)" % runner.global_position.x)
+	check(absf(runner.global_position.y - start_pos.y) > 35.0,
+		"heroi desliza lateralmente ao longo da parede (dy=%.1f)"
+			% (runner.global_position.y - start_pos.y))
+	# Canto: segunda parede embaixo, fuga diagonal direto para o canto.
+	# Ele tem que sair de lado, nao ficar preso empurrando o canto.
+	var wall2 := StaticBody2D.new()
+	wall2.collision_layer = 1
+	wall2.collision_mask = 0
+	var wall2_shape := CollisionShape2D.new()
+	var wall2_rect := RectangleShape2D.new()
+	wall2_rect.size = Vector2(600, 16)
+	wall2_shape.shape = wall2_rect
+	wall2.add_child(wall2_shape)
+	wall2.global_position = Vector2(5000, 5040)
+	root.add_child(wall2)
+	runner.global_position = Vector2(5000, 5000)
+	runner.velocity = Vector2.ZERO
+	brain._move_vector = Vector2.ZERO
+	brain._was_wall_contact = false
+	brain._flee_time = 0.0
+	brain._desired_move = Vector2(1, 1).normalized()
+	for i in 180: # ~3s fugindo para o canto
+		await physics_frame
+		runner.velocity = brain.get_movement_vector() * 100.0
+		runner.move_and_slide()
+	print("fuga para o canto: terminou em ", runner.global_position)
+	check(runner.global_position.x < 4975.0 or runner.global_position.y < 4975.0,
+		"heroi sai do canto em vez de ficar encurralado (pos=%s)"
+			% runner.global_position)
+	brain.queue_free()
+	runner.queue_free()
+	wall.queue_free()
+	wall2.queue_free()
+	await physics_frame
+
 	# Dano fatal -> resgate -> reload -> laboratorio com resultado.
 	loop.hero_health.apply_damage(999)
 	await process_frame

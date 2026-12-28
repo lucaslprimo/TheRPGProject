@@ -3,10 +3,10 @@ class_name SkinManager
 extends Sprite2D
 
 enum SkinHumanoid{
-	HUNTER,
-	FIGHTER,
-	MAGE,
-	ROGUE
+	ARCHER,
+	WARRIOR,
+	HEALER,
+	MAGE
 }
 
 @export var selected_skin:int = 1:

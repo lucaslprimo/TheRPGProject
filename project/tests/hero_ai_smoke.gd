@@ -283,6 +283,13 @@ func _init() -> void:
 	check(loop.members.size() == 4, "time spawna com 4 membros")
 	var expected_hp := [320, 180, 170, 160]
 	var expected_weapon := ["Normal Sword", "Regular Bow", "Healing Rod", "Mage Wand"]
+	# Textura de verdade no sprite, nao so o numero selected_skin:
+	# foi assim que o bug do laboratorio passou despercebido.
+	var expected_skin_texture := [
+		"res://project/assets/Characters/Knight/SpriteSheet.png",
+		"res://project/assets/Characters/Hunter/SpriteSheet.png",
+		"res://project/assets/Characters/CamouflageGreen/SpriteSheet.png",
+		"res://project/assets/Characters/Master/SpriteSheet.png"]
 	var team_ok := true
 	for i in 4:
 		var m: Dictionary = loop.members[i]
@@ -294,7 +301,19 @@ func _init() -> void:
 			team_ok = false
 		if (m["body"] as HumanoidBase).selected_skin != [2, 1, 3, 4][i]:
 			team_ok = false
-	check(team_ok, "classes com skin, arma pre-equipada e HP corretos")
+		var skin_sprite := m["body"].get_node("Skin") as Sprite2D
+		if skin_sprite.texture == null \
+				or skin_sprite.texture.resource_path != expected_skin_texture[i]:
+			team_ok = false
+		var weapon_sprite := m["body"].get_node("MeleeWeapon/WeaponSkin") as Sprite2D
+		if weapon_sprite.texture == null \
+				or weapon_sprite.texture != m_weapon.sprite:
+			team_ok = false
+		var ranged_sprite := m["body"].get_node("RangedWeapon/Bow") as Sprite2D
+		if ranged_sprite.texture == null \
+				or ranged_sprite.texture != m_weapon.sprite:
+			team_ok = false
+	check(team_ok, "classes com skin (textura), arma pre-equipada (sprite) e HP corretos")
 	var warrior_health := loop.members[0]["health"] as HealthComponent
 	warrior_health.apply_damage(50) # hit tipico mais forte (machado)
 	check(warrior_health.alive and warrior_health.current_hp == 270,
@@ -386,6 +405,64 @@ func _init() -> void:
 	check(state.last_result.get("rescued") == 4
 		and state.last_result.get("team_size") == 4,
 		"relatorio reflete o time (4 resgatados de 4)")
+
+	# 10) Regressao do playtest de 28/12/2026: membro adicionado pelo
+	# laboratorio (+ Warrior, + Healer) nascia com skin Hunter e
+	# desarmado, porque era configurado depois de entrar na arvore.
+	loop.queue_free()
+	await process_frame
+	paused = false
+	var solo: Array[int] = [SkinManager.SkinHumanoid.ARCHER]
+	state.team_classes = solo
+	loop = scene.instantiate()
+	root.add_child(loop)
+	await process_frame
+	await process_frame
+	loop._add_to_team(SkinManager.SkinHumanoid.WARRIOR)
+	loop._add_to_team(SkinManager.SkinHumanoid.HEALER)
+	await process_frame
+	var lab_expected := [
+		["Archer", "res://project/assets/Characters/Hunter/SpriteSheet.png",
+			"Regular Bow"],
+		["Warrior", "res://project/assets/Characters/Knight/SpriteSheet.png",
+			"Normal Sword"],
+		["Healer", "res://project/assets/Characters/CamouflageGreen/SpriteSheet.png",
+			"Healing Rod"]]
+	var lab_ok: bool = loop.members.size() == 3
+	for i in mini(3, loop.members.size()):
+		var m: Dictionary = loop.members[i]
+		var skin_sprite := m["body"].get_node("Skin") as Sprite2D
+		var equip := m["body"].get_node("EquipmentCtrl") as EquipmentController
+		var weapon_sprite := m["body"].get_node("MeleeWeapon/WeaponSkin") as Sprite2D
+		var ranged_sprite := m["body"].get_node("RangedWeapon/Bow") as Sprite2D
+		if m["label"] != lab_expected[i][0]:
+			lab_ok = false
+		if skin_sprite.texture == null \
+				or skin_sprite.texture.resource_path != lab_expected[i][1]:
+			lab_ok = false
+		if equip.get_selected_weapon() == null \
+				or equip.get_selected_weapon().name != lab_expected[i][2]:
+			lab_ok = false
+		if weapon_sprite.texture == null or not weapon_sprite.visible:
+			lab_ok = false
+		if ranged_sprite.texture == null \
+				or ranged_sprite.texture != equip.get_selected_weapon().sprite:
+			lab_ok = false
+	check(lab_ok, "laboratorio: +Warrior/+Healer nascem com skin e arma da classe")
+	# Controlador do membro novo tambem vale desde o _ready: skills
+	# ouvem o cerebro, nao o teclado.
+	var new_warrior: Dictionary = loop.members[1]
+	var skill_mgr = new_warrior["body"].get_node("SkillManager")
+	var skills_ok := true
+	for skill in skill_mgr.skills_sword.values():
+		if skill.input_handler != new_warrior["brain"]:
+			skills_ok = false
+	check(skills_ok, "laboratorio: skills do membro novo ouvem o HeroBrain")
+	loop._start_expedition()
+	for i in 60:
+		await physics_frame
+	check(loop._in_expedition and loop.members.size() == 3,
+		"expedicao com time montado no laboratorio roda")
 
 	print("FALHAS: ", failures.size())
 	quit(1 if failures.size() > 0 else 0)

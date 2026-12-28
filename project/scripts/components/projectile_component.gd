@@ -28,14 +28,14 @@ var fx_frames: int = 1
 ## ex.: Magic/Spirit). 1 = sprite parado.
 @export var sprite_frames: int = 1
 var _sprite_time: float = 0.0
+var _trail_created: bool = false
 
 signal lifetime_over()
 signal collided(body:Node2D, damage:int)
 
 func _ready() -> void:
 	hitbox.on_hit.connect(_process_attack)
-	if fx_texture:
-		owner.add_child(_make_particles(false))
+	_ensure_trail()
 
 	timer = Timer.new()
 	add_child(timer)
@@ -44,7 +44,14 @@ func _ready() -> void:
 	timer.one_shot = true
 	timer.start()
 	
+func _ensure_trail() -> void:
+	if fx_texture and not _trail_created and owner:
+		_trail_created = true
+		# Deferred: no _ready o pai ainda está montando os filhos.
+		owner.add_child.call_deferred(_make_particles(false))
+
 func _physics_process(delta: float) -> void:
+	_ensure_trail()
 	if owner:
 		owner.position += direction * speed
 	if sprite_frames > 1 and owner:

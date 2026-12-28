@@ -217,6 +217,11 @@ func _spawn_member(class_id: int, existing: CharacterBody2D = null) -> Dictionar
 	main_controller.starting_weapon_primary = weapon
 	main_controller.starting_weapon_secondary = weapon
 
+	# Velocidade da classe (Archer rápido, Warrior pesado, castadores
+	# lentos): aplicada antes de entrar na árvore, como o resto.
+	(body.get_node("MovementComponent") as MovementComponent).max_speed = \
+		int(def.get("move_speed", 150))
+
 	var health := body.get_node("HealthComponent") as HealthComponent
 	health.max_hp = def["max_hp"]
 	health.current_hp = def["max_hp"]

@@ -115,6 +115,11 @@ var _hud_status: Label
 var _sliders: Dictionary = {}
 var _banner: Label
 var _banner_left: float = 0.0
+var _gameover_panel: PanelContainer
+var _gameover_result: Label
+## Fim já pedido (aguardando o deferred): protege contra resgate de
+## vários membros no mesmo frame chamando o fim duas vezes.
+var _ending: bool = false
 
 func _enter_tree() -> void:
 	# Roda antes do _ready dos filhos: troca os controladores para a
@@ -390,14 +395,30 @@ func _start_expedition() -> void:
 	_wave_pause_left = 0.0
 	_known_enemies.clear()
 	_wave_rng.seed = _dungeon_seed * 7919 + 13
+	_ending = false
 	_lab_panel.visible = false
+	if _gameover_panel:
+		_gameover_panel.visible = false
 	_hud_panel.visible = true
 	_rebuild_team_rows()
 	Engine.time_scale = ExpeditionState.game_speed
 	get_tree().paused = false
 	_begin_next_wave()
 
+## Pede o fim da expedição. O resgate pode acontecer dentro de um
+## callback de física (hitbox -> dano -> rescue_requested), e remover
+## nós/recarregar a cena ali dentro gera o erro "Removing a
+## CollisionObject node during a physics callback" (reportado pelo
+## Lucas em 28/12/2026). Por isso o fim de verdade é deferido para
+## fora do callback, e _ending garante uma chamada só mesmo com
+## vários resgates no mesmo frame.
 func _end_expedition(reason: String) -> void:
+	if not _in_expedition or _ending:
+		return
+	_ending = true
+	_finish_expedition.call_deferred(reason)
+
+func _finish_expedition(reason: String) -> void:
 	if not _in_expedition:
 		return
 	_in_expedition = false
@@ -420,10 +441,44 @@ func _end_expedition(reason: String) -> void:
 		"seed": _dungeon_seed,
 	}
 	Engine.time_scale = 1.0
-	# Recarrega a dungeon para a próxima expedição; composição do time
-	# e histórico sobrevivem no autoload ExpeditionState.
+	_show_game_over(reason)
+
+## Tela simples de fim de run: resumo da expedição e botão para
+## voltar ao laboratório com a mesma composição de time.
+func _show_game_over(reason: String) -> void:
+	_hud_panel.visible = false
+	if _banner:
+		_banner.visible = false
+	var r := ExpeditionState.last_result
+	_gameover_result.text = "%s.\n\nTempo: %ds   Abates: %d   Resgatados: %d/%d\nOndas completadas: %d (chegou na %d)   Seed: %d\n%s\nTotal de abates: %d" % [
+		_reason_text(reason).capitalize(),
+		int(r.get("time", 0.0)), int(r.get("kills", 0)),
+		int(r.get("rescued", 0)), int(r.get("team_size", members.size())),
+		int(r.get("waves_completed", 0)), int(r.get("wave_reached", 0)),
+		int(r.get("seed", 0)), r.get("team_hp", ""),
+		ExpeditionState.total_kills]
+	_gameover_panel.visible = true
+	get_tree().paused = true
+
+## Volta ao laboratório mantendo a composição (ExpeditionState.
+## team_classes não muda): recarrega a cena para a próxima dungeon,
+## como antes, agora só depois da tela de fim de run.
+func _return_to_lab() -> void:
+	Engine.time_scale = 1.0
 	get_tree().paused = false
-	get_tree().reload_current_scene()
+	if get_tree().current_scene != null:
+		get_tree().reload_current_scene()
+	else:
+		# Sem cena atual (smoke test headless): só troca os painéis.
+		_gameover_panel.visible = false
+		_show_lab()
+
+func _reason_text(reason: String) -> String:
+	return {
+		"resgatado": "o aventureiro foi teleportado de volta antes de morrer",
+		"resgatados": "todo o time foi resgatado, um a um",
+		"recolhido": "você recolheu o time",
+	}.get(reason, "a expedição terminou")
 
 ## Resgate individual: sai da dungeon, os outros continuam. Só
 ## termina a expedição quando o último membro é resgatado.
@@ -473,6 +528,8 @@ func _alive_enemy_count() -> int:
 	return count
 
 func _update_waves(delta: float) -> void:
+	if _ending:
+		return
 	_route_refresh_left -= delta
 	if _route_refresh_left <= 0.0:
 		_route_refresh_left = 1.5
@@ -697,6 +754,21 @@ func _build_ui() -> void:
 	_banner.visible = false
 	layer.add_child(_banner)
 
+	_gameover_panel = _make_panel(layer, Vector2(340, 110), Vector2(600, 500))
+	var gameover_box := VBoxContainer.new()
+	gameover_box.add_theme_constant_override("separation", 10)
+	_gameover_panel.add_child(gameover_box)
+	_make_label(gameover_box, "Fim da expedição", 34)
+	_gameover_result = _make_label(gameover_box, "", 18)
+	_gameover_result.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_gameover_result.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	var back := Button.new()
+	back.text = "Voltar ao laboratório (mesmo time)"
+	back.custom_minimum_size = Vector2(0, 52)
+	back.pressed.connect(_return_to_lab)
+	gameover_box.add_child(back)
+	_gameover_panel.visible = false
+
 func _make_class_row(parent: Node, class_id: int) -> void:
 	var def := AdventurerClass.definition(class_id)
 	var row := HBoxContainer.new()
@@ -830,11 +902,7 @@ func _show_lab() -> void:
 				"Dungeon procedural nova a cada expedição (seed %d)" % _dungeon_seed]
 	else:
 		var r := ExpeditionState.last_result
-		var reason_text: String = {
-			"resgatado": "o aventureiro foi teleportado de volta antes de morrer",
-			"resgatados": "todo o time foi resgatado, um a um",
-			"recolhido": "você recolheu o time",
-		}.get(r.get("reason"), "a expedição terminou")
+		var reason_text := _reason_text(str(r.get("reason", "")))
 		_lab_result.text = "Expedição %d encerrada: %s.\nTempo: %ds   Abates: %d   Resgatados: %d/%d\nOndas completadas: %d (chegou na %d)   Seed: %d\n%s\nTotal de abates: %d\nPróxima dungeon: seed %d" % [
 			ExpeditionState.expedition_number, reason_text,
 			int(r.get("time", 0.0)), int(r.get("kills", 0)),

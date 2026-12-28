@@ -104,13 +104,22 @@ func _validated_team_classes() -> Array[int]:
 ## Cria um aventureiro da classe: skin, arma pré-equipada, HP e
 ## cérebro com os pesos da classe. `existing` reaproveita o Player
 ## que já vem na DungeonMap (primeiro membro).
+##
+## IMPORTANTE: configurar TUDO antes de o corpo entrar na árvore.
+## Skin, arma inicial e controlador são consumidos no _ready dos
+## filhos (HumanoidBase, MainController, SkillManager); configurar
+## depois do add_child fazia o membro adicionado no laboratório
+## nascer com a skin padrão (Hunter) e desarmado (unarmed, sem
+## sprite de arma), porque os _ready já tinham rodado com os
+## defaults da cena.
 func _spawn_member(class_id: int, existing: CharacterBody2D = null) -> Dictionary:
 	var def := AdventurerClass.definition(class_id)
 	var body := existing
-	if body == null:
+	var is_new := body == null
+	if is_new:
 		body = (load(PLAYER_SCENE) as PackedScene).instantiate() as CharacterBody2D
 		body.name = "Adventurer_%s_%d" % [def["label"], members.size() + 1]
-		_live.add_child(body)
+		body.global_position = _spawn_origin
 	body.add_to_group(&"adventurers")
 	body.selected_skin = def["skin"]
 
@@ -154,6 +163,11 @@ func _spawn_member(class_id: int, existing: CharacterBody2D = null) -> Dictionar
 		"class_id": class_id, "label": def["label"], "rescued": false,
 	}
 	members.append(member)
+	# Só agora entra na árvore: os _ready já leem skin/arma/controlador
+	# da classe. (O primeiro membro já está na cena, ainda sem _ready
+	# durante o _enter_tree deste manager.)
+	if is_new:
+		_live.add_child(body)
 	if is_inside_tree() and _lab_panel != null:
 		_connect_rescue(member)
 	return member

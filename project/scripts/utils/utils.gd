@@ -15,10 +15,21 @@ static func should_collide_with(
 		return false
 		
 static func flash(_sprite:Sprite2D, time = 0.2):
-	_sprite.modulate = Color(5,5,5)
+	flash_color(_sprite, Color(5, 5, 5), time)
+
+## Flash tingido (ex.: verde da cura, violeta do mago). Um token por
+## sprite garante que só o flash mais recente restaura o modulate:
+## flash de dano e flash colorido não brigam nem deixam o sprite
+## tingido para sempre se o dono morrer/resgatar no meio.
+static func flash_color(_sprite: Sprite2D, color: Color, time := 0.25):
+	if not is_instance_valid(_sprite):
+		return
+	var token := int(_sprite.get_meta(&"flash_token", 0)) + 1
+	_sprite.set_meta(&"flash_token", token)
+	_sprite.modulate = color
 	await _sprite.get_tree().create_timer(time).timeout
-	# O dono pode ter morrido/saído de cena durante o flash.
-	if is_instance_valid(_sprite):
+	if is_instance_valid(_sprite) \
+			and int(_sprite.get_meta(&"flash_token", 0)) == token:
 		_sprite.modulate = Color.WHITE
 
 

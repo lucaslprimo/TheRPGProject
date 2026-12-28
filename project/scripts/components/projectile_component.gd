@@ -65,8 +65,8 @@ func _physics_process(delta: float) -> void:
 func _make_particles(burst: bool) -> GPUParticles2D:
 	var particles := GPUParticles2D.new()
 	particles.texture = fx_texture
-	particles.amount = 20 if burst else 16
-	particles.lifetime = 0.65 if burst else 0.45
+	particles.amount = 28 if burst else 16
+	particles.lifetime = 0.7 if burst else 0.45
 	particles.one_shot = burst
 	particles.explosiveness = 0.9 if burst else 0.0
 	particles.local_coords = false
@@ -93,11 +93,24 @@ func _make_particles(burst: bool) -> GPUParticles2D:
 		particles.material = canvas_material
 	return particles
 
-func _spawn_impact_fx() -> void:
+## Explosão curta de partículas no impacto + flash tingido no alvo:
+## aliado curado pisca verde, quem tomou dano pisca na cor do
+## projétil (violeta do mago, verde do cajado em inimigo).
+func _spawn_impact_fx(target: Node2D = null) -> void:
+	if target != null and fx_texture:
+		var skin := target.get_node_or_null("Skin") as Sprite2D
+		if skin:
+			# Cor do FX bem saturada/brilhante para o flash ler no sprite.
+			var flash := Color(
+				0.35 + fx_color.r * 1.8,
+				0.35 + fx_color.g * 1.8,
+				0.35 + fx_color.b * 1.8)
+			Utils.flash_color(skin, flash)
 	if not fx_texture or owner == null:
 		return
 	var burst := _make_particles(true)
-	burst.global_position = owner.global_position
+	burst.global_position = target.global_position \
+		if target != null else owner.global_position
 	get_tree().root.add_child(burst)
 	burst.emitting = true
 	get_tree().create_timer(1.2).timeout.connect(burst.queue_free)
@@ -122,7 +135,7 @@ func _process_attack(body:Hurtbox):
 	var tween = create_tween()
 	tween.tween_property(arrowSprite, "modulate:a", 0, 0.5).set_delay(1)
 	timer.wait_time = 2
-	_spawn_impact_fx()
+	_spawn_impact_fx(target)
 	play_hit_sound()
 	self.get_parent().call_deferred("reparent", body.get_parent())
 	

@@ -62,7 +62,7 @@ max_speed = 150
 
 [node name="SkillManager" parent="." index="15" node_paths=PackedStringArray("skills_axe", "skills_bow", "skills_hand", "skills_sword", "input_handler")]
 skills_axe = {
-"dash": NodePath("SkillDash")
+"dash": NodePath("SkillAxeSlam")
 }
 skills_bow = {
 "dash": NodePath("SkillBowTumble")

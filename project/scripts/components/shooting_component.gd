@@ -15,6 +15,10 @@ var aiming_time: float = 0
 
 var damage_
 
+## Cajado de cura: `damage` é o valor da cura; o projétil cura aliados
+## nesse valor e causa metade em inimigos.
+var healing: bool = false
+
 var is_aiming = false
 
 signal not_ready_to_shoot()
@@ -58,9 +62,24 @@ func fire(direction: Vector2):
 		p_instance.rotation = final_direction.angle()
 		var projcp: ProjectileComponent = p_instance.get_node("ProjectileComponent")
 		projcp.direction = final_direction
-		
-		projcp.damage = final_damage
+		projcp.source = owner
+		projcp.healing = healing
+		if healing:
+			projcp.heal_amount = int(final_damage)
+			projcp.damage = int(final_damage) / 2
+		else:
+			projcp.damage = final_damage
 		projcp.knockback_force = final_knockback
+		# Máscara por facção: projétil de player não acerta player
+		# (exceto cura, que precisa acertar aliado) e vice-versa.
+		var hitbox := p_instance.get_node_or_null("HitBox") as Area2D
+		if hitbox:
+			if owner.is_in_group(&"enemies"):
+				hitbox.collision_mask = 1 | 4 # Wall + PlayerHurtbox
+			elif healing:
+				hitbox.collision_mask = 1 | 4 | 256 # + EnemyHurtbox
+			else:
+				hitbox.collision_mask = 1 | 256 # Wall + EnemyHurtbox
 
 		get_tree().root.add_child(p_instance)
 		_decrease_ammo()

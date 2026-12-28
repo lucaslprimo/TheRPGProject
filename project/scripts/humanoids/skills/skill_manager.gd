@@ -42,13 +42,14 @@ func use_skill(
 
 	match selected_weapon.weapon_type:
 		WeaponData.WeaponType.AXE:
-			skill = skills_axe[skill_name]
-		WeaponData.WeaponType.BOW:
-			skill = skills_bow[skill_name]
+			skill = skills_axe.get(skill_name)
+		WeaponData.WeaponType.BOW, WeaponData.WeaponType.STAFF, \
+				WeaponData.WeaponType.HEALING_ROD:
+			skill = skills_bow.get(skill_name)
 		WeaponData.WeaponType.HAND:
-			skill = skills_hand[skill_name]
+			skill = skills_hand.get(skill_name)
 		WeaponData.WeaponType.SWORD:
-			skill = skills_sword[skill_name]
+			skill = skills_sword.get(skill_name)
 
 	if skill:
 		skill.direction = direction

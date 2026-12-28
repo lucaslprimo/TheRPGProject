@@ -12,6 +12,13 @@ var timer:Timer
 
 var direction: Vector2 = Vector2.RIGHT
 
+## Quem atirou (para não acertar a si mesmo ao spawnar).
+var source: Node2D
+## Projétil de cura: cura aliados em `heal_amount`, causa `damage`
+## (= metade da cura, definido por quem atira) em inimigos.
+var healing: bool = false
+var heal_amount: int = 0
+
 signal lifetime_over()
 signal collided(body:Node2D, damage:int)
 
@@ -36,9 +43,15 @@ func _on_timer_timeout() -> void:
 
 
 func _process_attack(body:Hurtbox):
+	if source != null and body.get_parent() == source:
+		return # não acerta o próprio atirador
 	speed = 0
 	hitbox.set_deferred("monitoring", false)
-	body.take_damage(damage, knockback_force, owner.global_position)
+	var target := body.get_parent()
+	if healing and target != null and target.is_in_group(&"players"):
+		body.take_heal(heal_amount)
+	else:
+		body.take_damage(damage, knockback_force, owner.global_position)
 	var arrowSprite:Sprite2D = owner.get_node("Sprite2D")
 	var tween = create_tween()
 	tween.tween_property(arrowSprite, "modulate:a", 0, 0.5).set_delay(1)

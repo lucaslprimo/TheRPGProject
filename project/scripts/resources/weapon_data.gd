@@ -10,7 +10,11 @@ enum WeaponType {
 	BOW,
 	SWORD,
 	AXE,
-	HAND
+	HAND,
+	STAFF,
+	# Cajado de cura: `damage` é o valor da CURA; em inimigo o projétil
+	# causa metade desse valor (sem campo extra na config da arma).
+	HEALING_ROD
 }
 
 @export var damage: int
@@ -22,3 +26,6 @@ enum WeaponType {
 @export var knockback_force: int = 10
 @export var weapon_sound: AudioStream
 @export var weapon_hit_sound: AudioStream
+## Projétil próprio da arma ranged (ex.: cajado de cura, varinha).
+## Vazio = projétil padrão do ShootingComponent (flecha).
+@export var projectile_scene: PackedScene

@@ -25,3 +25,10 @@ func instantiate_blood(_amount:int, _hit_source_pos:Vector2):
 	blood.global_position = owner.global_position
 	get_tree().root.add_child(blood)
 	blood.particles.emitting = true
+
+func take_heal(_healing:int):
+	var old_hp = healthcp.current_hp
+	healthcp.apply_heal(_healing)
+	var healed_amount = healthcp.current_hp - old_hp
+	if healed_amount > 0:
+		PopupText.show("+" + str(healed_amount), PopupText.InfoType.HEAL, owner.global_position)

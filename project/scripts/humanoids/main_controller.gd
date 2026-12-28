@@ -60,6 +60,9 @@ func _equip_weapon(_weapon: WeaponData):
 		WeaponData.RangeType.RANGED:
 			rangedcp.damage = _weapon.damage
 			rangedcp.knockback_force = _weapon.knockback_force
+			rangedcp.healing = _weapon.weapon_type == WeaponData.WeaponType.HEALING_ROD
+			if _weapon.projectile_scene:
+				rangedcp.projectile = _weapon.projectile_scene
 	
 	if player_ui:
 		player_ui.update_primary_slot(_weapon)

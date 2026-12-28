@@ -1,0 +1,21 @@
+[gd_resource type="Resource" script_class="WeaponData" load_steps=6 format=3]
+
+[ext_resource type="Script" uid="uid://by0h3dfosnska" path="res://project/scripts/resources/weapon_data.gd" id="1_wd"]
+[ext_resource type="Texture2D" uid="uid://b65ify4rndqd2" path="res://project/assets/Weapons/Fishing Rod/Sprite.png" id="2_sprite"]
+[ext_resource type="AudioStream" uid="uid://csqhi5qxp4e05" path="res://project/assets/audio/sfx/Magic & Skill/Heal2.wav" id="3_snd"]
+[ext_resource type="AudioStream" uid="uid://dmhi2crwbb5u1" path="res://project/assets/audio/sfx/Magic & Skill/Heal.wav" id="4_hit"]
+[ext_resource type="PackedScene" path="res://project/scenes/HealingBolt.tscn" id="5_proj"]
+
+[resource]
+script = ExtResource("1_wd")
+damage = 40
+range_type = 1
+weapon_type = 5
+knockback_force = 1
+weapon_sound = ExtResource("3_snd")
+weapon_hit_sound = ExtResource("4_hit")
+projectile_scene = ExtResource("5_proj")
+sprite = ExtResource("2_sprite")
+name = "Healing Rod"
+description = "Cura aliados em 40; em inimigos causa metade (20)"
+metadata/_custom_type_script = "uid://by0h3dfosnska"

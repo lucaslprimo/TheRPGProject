@@ -6,13 +6,24 @@ extends Area2D
 @export var particles_fab:PackedScene
 
 func take_damage(_damage:int, _push_force:float, _source_position:Vector2):
+	# Sem efeito, sem popup/sangue: alvo ja morto (ex.: segundo
+	# acerto no mesmo frame) nao gera numero subindo (playtest
+	# 28/12/2026: segundo numero junto sem dano aplicado).
+	if not healthcp.alive:
+		return
+	var old_hp: int = healthcp.current_hp
 	healthcp.apply_damage(_damage)
+	var actual_damage: int = old_hp - healthcp.current_hp
+	if actual_damage <= 0:
+		return
 	var direction:Vector2 = owner.global_position - _source_position
 	knockcp.apply_force(direction.normalized(), _push_force)
 	
 	instantiate_blood(_damage, _source_position)
 	
-	PopupText.show(str(_damage), PopupText.InfoType.DAMAGE, owner.global_position)
+	# Popup mostra o dano realmente aplicado (piso de resgate e
+	# overkill limitam), um por efeito aplicado.
+	PopupText.show(str(actual_damage), PopupText.InfoType.DAMAGE, owner.global_position)
 	
 	CameraShake.wiggle(float(_damage)/100)
 	

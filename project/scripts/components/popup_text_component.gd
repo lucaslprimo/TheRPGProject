@@ -39,7 +39,13 @@ func show(info:String, infoType:InfoType, position:Vector2):
 	
 	var label:Label = floating_info.get_node("Label")
 	label.text = info
-	label.label_settings.font_color = get_color_for_type(infoType)
+	# Duplica o LabelSettings: o da cena e compartilhado entre as
+	# instancias, entao mudar a cor aqui recoloria todos os popups
+	# vivos (cura verde virava vermelha quando um dano aparecia
+	# junto -- playtest 28/12/2026).
+	if label.label_settings:
+		label.label_settings = label.label_settings.duplicate()
+		label.label_settings.font_color = get_color_for_type(infoType)
 	get_tree().root.add_child(floating_info)
 	
 	var tween = create_tween()

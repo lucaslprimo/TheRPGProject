@@ -39,6 +39,11 @@ func use_skill(
 	direction: Vector2 = Vector2.ZERO,
 	target_pos: Vector2 = Vector2.ZERO):
 	var skill: SkillBase
+	if selected_weapon == null:
+		# SkillState normalmente preenche antes; sem arma, sem skill
+		# (e sem travar quem chamou esperando o finished).
+		skill_finished.emit()
+		return
 
 	match selected_weapon.weapon_type:
 		WeaponData.WeaponType.AXE:
@@ -55,6 +60,8 @@ func use_skill(
 		skill.direction = direction
 		skill.target_pos = target_pos
 		skill.use()
+	else:
+		skill_finished.emit()
 
 func on_skill_finished():
 	skill_finished.emit()

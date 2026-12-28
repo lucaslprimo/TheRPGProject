@@ -812,5 +812,220 @@ func _init() -> void:
 		"time toma dano dos inimigos (%d hits)" % combat["hurt"])
 	state.forced_seed = 0
 
+	# 14) Regressoes do playtest de 28/12/2026 (lote combate/camera/fim):
+	# projetil de alvo unico, flecha grudando, mage em area, dash sem
+	# atravessar parede, camera livre e fim deferido com game over.
+	loop.queue_free()
+	await process_frame
+	await process_frame
+	paused = false
+	Engine.time_scale = 1.0
+	state.forced_seed = 42
+	state.team_classes = [SkinManager.SkinHumanoid.WARRIOR,
+		SkinManager.SkinHumanoid.ARCHER,
+		SkinManager.SkinHumanoid.HEALER,
+		SkinManager.SkinHumanoid.MAGE] as Array[int]
+	loop = scene.instantiate()
+	root.add_child(loop)
+	await process_frame
+	await process_frame
+	check(loop.members.size() == 4 and not loop._gameover_panel.visible,
+		"game over comeca escondido no laboratorio")
+
+	# Healer: aliado e inimigo sobrepostos, so o primeiro alvo recebe
+	# (cura), o segundo nao toma dano e o projetil some.
+	var single_ally_health := loop.members[1]["health"] as HealthComponent
+	single_ally_health.current_hp = 100
+	var overlap_enemy = (load("res://project/scenes/Enemy.tscn") as PackedScene) \
+		.instantiate()
+	root.add_child(overlap_enemy)
+	await process_frame
+	var overlap_health := overlap_enemy.get_node("HealthComponent") \
+		as HealthComponent
+	overlap_health.max_hp = 100
+	overlap_health.current_hp = 100
+	overlap_enemy.global_position = \
+		(loop.members[1]["body"] as Node2D).global_position
+	var single_bolt = rod_fx.projectile_scene.instantiate()
+	root.add_child(single_bolt)
+	var single_cp := single_bolt.get_node("ProjectileComponent") \
+		as ProjectileComponent
+	single_cp.source = loop.members[2]["body"]
+	single_cp.healing = true
+	single_cp.heal_amount = rod_fx.damage
+	single_cp.damage = rod_fx.damage / 2
+	single_cp.fx_texture = rod_fx.projectile_fx_texture
+	single_cp.fx_color = rod_fx.projectile_fx_color
+	single_cp.fx_frames = rod_fx.projectile_fx_frames
+	single_cp._process_attack(
+		(loop.members[1]["body"] as Node).get_node("Hurtbox") as Hurtbox)
+	single_cp._process_attack(overlap_enemy.get_node("Hurtbox") as Hurtbox)
+	check(single_ally_health.current_hp == 140
+			and overlap_health.current_hp == 100,
+		"healer: so o primeiro alvo recebe (cura %d, inimigo %d)" % [
+			single_ally_health.current_hp, overlap_health.current_hp])
+	await process_frame
+	await process_frame
+	check(not is_instance_valid(single_bolt),
+		"healer: projetil some ao colidir")
+	overlap_enemy.queue_free()
+	await process_frame
+
+	# Flecha: um alvo so, mas continua grudada nele (visual mantido).
+	var arrow_targets: Array = []
+	for i in 2:
+		var dummy = (load("res://project/scenes/Enemy.tscn") as PackedScene) \
+			.instantiate()
+		root.add_child(dummy)
+		arrow_targets.append(dummy)
+	await process_frame
+	for dummy in arrow_targets:
+		var dh := dummy.get_node("HealthComponent") as HealthComponent
+		dh.max_hp = 100
+		dh.current_hp = 100
+	var arrow = (load("res://project/scenes/Arrow.tscn") as PackedScene) \
+		.instantiate()
+	root.add_child(arrow)
+	var arrow_cp := arrow.get_node("ProjectileComponent") \
+		as ProjectileComponent
+	arrow_cp.source = loop.members[1]["body"]
+	arrow_cp.damage = 30
+	arrow_cp._process_attack(arrow_targets[0].get_node("Hurtbox") as Hurtbox)
+	arrow_cp._process_attack(arrow_targets[1].get_node("Hurtbox") as Hurtbox)
+	check((arrow_targets[0].get_node("HealthComponent") as HealthComponent) \
+				.current_hp == 70
+			and (arrow_targets[1].get_node("HealthComponent") \
+				as HealthComponent).current_hp == 100,
+		"flecha: acerta so o primeiro alvo")
+	await process_frame
+	await process_frame
+	check(is_instance_valid(arrow) and arrow.get_parent() == arrow_targets[0],
+		"flecha: continua grudada no alvo")
+	for dummy in arrow_targets:
+		dummy.queue_free()
+	await process_frame
+
+	# Mage: explosao em area danifica 2+ inimigos no raio (cheio no
+	# alvo direto, metade nos vizinhos), poupa aliado e some.
+	check(wand_fx.projectile_aoe_radius > 0.0,
+		"mage: raio de explosao configurado na arma (%.0f)" % \
+			wand_fx.projectile_aoe_radius)
+	var aoe_enemies: Array = []
+	for aoe_offset in [Vector2.ZERO, Vector2(40, 0), Vector2(220, 0)]:
+		var dummy = (load("res://project/scenes/Enemy.tscn") as PackedScene) \
+			.instantiate()
+		dummy.global_position = Vector2(2000, 2000) + aoe_offset
+		root.add_child(dummy)
+		aoe_enemies.append(dummy)
+	await process_frame
+	for dummy in aoe_enemies:
+		var dh := dummy.get_node("HealthComponent") as HealthComponent
+		dh.max_hp = 100
+		dh.current_hp = 100
+	single_ally_health.current_hp = 100
+	(loop.members[1]["body"] as Node2D).global_position = Vector2(2040, 2000)
+	var aoe_bolt = wand_fx.projectile_scene.instantiate()
+	aoe_bolt.global_position = Vector2(2000, 2000)
+	root.add_child(aoe_bolt)
+	var aoe_cp := aoe_bolt.get_node("ProjectileComponent") \
+		as ProjectileComponent
+	aoe_cp.source = loop.members[3]["body"]
+	aoe_cp.damage = wand_fx.damage
+	aoe_cp.aoe_radius = wand_fx.projectile_aoe_radius
+	aoe_cp.aoe_damage_ratio = wand_fx.projectile_aoe_damage_ratio
+	aoe_cp.fx_texture = wand_fx.projectile_fx_texture
+	aoe_cp.fx_color = wand_fx.projectile_fx_color
+	aoe_cp.fx_frames = wand_fx.projectile_fx_frames
+	aoe_cp._process_attack(aoe_enemies[0].get_node("Hurtbox") as Hurtbox)
+	var aoe_hp: Array[int] = []
+	for dummy in aoe_enemies:
+		aoe_hp.append((dummy.get_node("HealthComponent") \
+			as HealthComponent).current_hp)
+	check(aoe_hp[0] == 100 - wand_fx.damage
+			and aoe_hp[1] < 100 and aoe_hp[1] > aoe_hp[0]
+			and aoe_hp[2] == 100
+			and single_ally_health.current_hp == 100,
+		"mage: explosao acerta vizinho no raio, poupa longe e aliado %s" % \
+			str(aoe_hp))
+	await process_frame
+	await process_frame
+	check(not is_instance_valid(aoe_bolt), "mage: projetil some apos explodir")
+	for dummy in aoe_enemies:
+		dummy.queue_free()
+	await process_frame
+
+	# Expedicao: dash contra a parede nao atravessa, camera livre
+	# arrasta e volta a seguir ao focar membro.
+	loop._start_expedition()
+	for enemy in get_nodes_in_group(&"enemies"):
+		(enemy.get_node("HealthComponent") as HealthComponent) \
+			.apply_damage(999)
+	loop._wave_pause_left = 999.0
+	for member in loop.members:
+		(member["brain"] as HeroBrain).set_active(false)
+	var playable: Rect2 = loop._generator.playable_bounds_world()
+	var warrior_body := loop.members[0]["body"] as CharacterBody2D
+	warrior_body.global_position = Vector2(
+		playable.position.x + playable.size.x - 30.0,
+		playable.position.y + playable.size.y / 2.0)
+	var clamped := Utils.clamped_move_destination(
+		warrior_body, warrior_body.global_position + Vector2(200, 0))
+	check(clamped.x < playable.position.x + playable.size.x
+			and clamped.x > warrior_body.global_position.x,
+		"dash: destino limitado antes da parede (x=%.0f)" % clamped.x)
+	var warrior_skills := warrior_body.get_node("SkillManager") \
+		as SkillManager
+	warrior_skills.selected_weapon = \
+		AdventurerClass.weapon(SkinManager.SkinHumanoid.WARRIOR)
+	var dash_start_x := warrior_body.global_position.x
+	warrior_skills.use_skill("dash", Vector2.RIGHT)
+	for i in 40:
+		await physics_frame
+	check(warrior_body.global_position.x > dash_start_x
+			and warrior_body.global_position.x \
+				<= playable.position.x + playable.size.x,
+		"dash: aventureiro nao sai da arena (x=%.0f, limite=%.0f)" % [
+			warrior_body.global_position.x,
+			playable.position.x + playable.size.x])
+
+	var camera := loop.get_node("DungeonMap/Camera2D") as CameraHandler
+	check(camera.free_camera_enabled and camera.follow_enabled,
+		"camera: livre habilitada na expedicao, seguindo o time")
+	var camera_before := camera.global_position
+	camera.drag_by(Vector2(-200, 0))
+	check(not camera.follow_enabled
+			and camera.global_position.x > camera_before.x + 50.0,
+		"camera: arrasto solta e move a camera")
+	loop._focus_member(1)
+	check(camera.follow_enabled and camera.global_position.distance_to(
+			(loop.members[1]["body"] as Node2D).global_position) < 2.0,
+		"camera: focar membro religa o follow")
+
+	# Fim deferido: resgatar todos no mesmo frame nao encerra dentro
+	# do callback; no frame seguinte a tela de game over aparece, a
+	# composicao fica preservada e repetir o fim nao duplica nada.
+	var composition_before: Array = state.team_classes.duplicate()
+	for member in loop.members:
+		(member["health"] as HealthComponent).apply_damage(999)
+	check(loop._in_expedition and not loop._gameover_panel.visible,
+		"fim deferido: nada removido dentro do callback de dano/fisica")
+	await process_frame
+	await process_frame
+	check(not loop._in_expedition and loop._gameover_panel.visible
+			and state.last_result.get("reason") == "resgatados",
+		"game over aparece apos o resgate de todos")
+	var total_kills_before: int = state.total_kills
+	loop._end_expedition("resgatados")
+	loop._on_member_rescue(loop.members[0])
+	await process_frame
+	check(state.total_kills == total_kills_before,
+		"fim repetido nao duplica o resultado")
+	loop._return_to_lab()
+	check(loop._lab_panel.visible and not loop._gameover_panel.visible
+			and state.team_classes == composition_before,
+		"voltar ao laboratorio mantem a mesma composicao")
+	state.forced_seed = 0
+
+
 	print("FALHAS: ", failures.size())
 	quit(1 if failures.size() > 0 else 0)

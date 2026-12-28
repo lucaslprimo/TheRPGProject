@@ -16,13 +16,16 @@ extends Node2D
 ## para utility AI. O modo manual continua sendo a cena DungeonMap
 ## rodada direto, com o mapa fixo e o spawner dela.
 ##
-## Cenário procedural + waves (28/12/2026): neste modo o mapa fixo é
-## substituído por uma dungeon gerada por seed (DungeonGenerator,
-## BSP salas+corredores com o tileset do projeto), o spawner fixo e
-## o item de arma do cenário são removidos, e os inimigos vêm em
-## ondas crescentes spawnando nas salas distantes e vindo de sala em
-## sala até o time. Cada reload de cena (nova expedição) gera um
-## mapa novo; a seed aparece no laboratório/HUD/relatório.
+## Cenário + waves (28/12/2026): neste modo o mapa fixo é
+## substituído pelo cenário gerado (DungeonGenerator), o spawner
+## fixo e o item de arma do cenário são removidos, e os inimigos vêm
+## em ondas crescentes. Cenário padrão por enquanto é a ARENA: uma
+## grande sala única com paredes no perímetro, time de um lado e
+## inimigos entrando pelas bordas distantes — para testar mecânicas
+## sem a dungeon aleatória. A dungeon procedural BSP (salas +
+## corredores por seed) continua no gerador: para voltar, mude
+## `scenario_mode` abaixo para PROCEDURAL (único lugar). A seed
+## aparece no laboratório/HUD/relatório nos dois modos.
 
 const DUNGEON_SCENE := "res://project/scenes/DungeonMap.tscn"
 const PLAYER_SCENE := "res://project/scenes/Player.tscn"
@@ -43,6 +46,11 @@ const WEIGHT_LABELS := {
 	"skill_use": "Uso de skill",
 	"support": "Suporte/cura",
 }
+
+enum ScenarioMode { ARENA, PROCEDURAL }
+## Cenário da expedição. ARENA = grande sala única (padrão atual,
+## testar mecânicas/waves). PROCEDURAL = dungeon BSP por seed.
+@export var scenario_mode: ScenarioMode = ScenarioMode.ARENA
 
 ## Piso de resgate mínimo; o piso real é max(isto, 10% do HP da classe).
 @export var rescue_floor_hp: int = 15
@@ -120,7 +128,7 @@ func _enter_tree() -> void:
 		push_warning("ExpeditionManager: herói não encontrado na DungeonMap")
 		return
 	_live = first.get_parent()
-	_setup_procedural_dungeon()
+	_setup_scenario()
 	_spawn_origin = _generator.team_spawn_world()
 	first.global_position = _spawn_origin
 	var classes := _validated_team_classes()
@@ -129,16 +137,20 @@ func _enter_tree() -> void:
 	_reposition_formation()
 	_select_default_member()
 
-## Gera o mapa procedural desta cena e pinta nas layers da
-## DungeonMap, removendo o spawner fixo e o item de arma do cenário
-## (neste modo inimigo vem por wave e ninguém coleta arma). Só mexe
-## na instância desta cena: a DungeonMap do modo manual fica intacta.
-func _setup_procedural_dungeon() -> void:
+## Gera o cenário desta cena (arena ou dungeon procedural, conforme
+## scenario_mode) e pinta nas layers da DungeonMap, removendo o
+## spawner fixo e o item de arma do cenário (neste modo inimigo vem
+## por wave e ninguém coleta arma). Só mexe na instância desta cena:
+## a DungeonMap do modo manual fica intacta.
+func _setup_scenario() -> void:
 	_dungeon_seed = ExpeditionState.forced_seed \
 		if ExpeditionState.forced_seed != 0 else randi()
 	ExpeditionState.last_seed = _dungeon_seed
 	_generator = DungeonGenerator.new()
-	_generator.generate(_dungeon_seed)
+	if scenario_mode == ScenarioMode.PROCEDURAL:
+		_generator.generate(_dungeon_seed)
+	else:
+		_generator.generate_arena(_dungeon_seed)
 	_generator.paint(
 		_dungeon.get_node("Floor") as TileMapLayer,
 		_dungeon.get_node("Walls") as TileMapLayer)
@@ -211,7 +223,9 @@ func _spawn_member(class_id: int, existing: CharacterBody2D = null) -> Dictionar
 	member_brain.apply_class(class_id)
 	member_brain.setup(body, health,
 		body.get_node("EquipmentCtrl") as EquipmentController)
-	if _generator:
+	if _generator and not _generator.is_arena:
+		# Exploração por salas só na dungeon procedural; na arena o
+		# líder fica na posição inicial (home) e o time mantém formação.
 		for room in _generator.rooms.size():
 			member_brain.explore_points.append(
 				_generator.room_center_world(room))
@@ -481,7 +495,8 @@ func _refresh_enemy_routes() -> void:
 		if ai == null:
 			continue
 		var target := _nearest_alive_member(enemy.global_position)
-		if target == null:
+		if target == null or _generator.is_arena:
+			# Arena (sala única): perseguição direta, sem waypoint.
 			ai.route_points = []
 			continue
 		var points := _generator.room_route_points(
@@ -748,7 +763,10 @@ func _show_lab() -> void:
 	_refresh_lab_team()
 	get_tree().paused = true
 	if ExpeditionState.last_result.is_empty():
-		_lab_result.text = "Monte seu time de aventureiros e envie para a dungeon. Cada classe já nasce equipada e com comportamento próprio. Quem estiver prestes a morrer é teleportado de volta individualmente.\nDungeon procedural nova a cada expedição (seed %d), inimigos em ondas crescentes." % _dungeon_seed
+		_lab_result.text = "Monte seu time de aventureiros e envie para a dungeon. Cada classe já nasce equipada e com comportamento próprio. Quem estiver prestes a morrer é teleportado de volta individualmente.\n%s, inimigos em ondas crescentes." % [
+			"Arena: grande sala única, inimigos entrando pelas bordas" \
+				if scenario_mode == ScenarioMode.ARENA else \
+				"Dungeon procedural nova a cada expedição (seed %d)" % _dungeon_seed]
 	else:
 		var r := ExpeditionState.last_result
 		var reason_text: String = {

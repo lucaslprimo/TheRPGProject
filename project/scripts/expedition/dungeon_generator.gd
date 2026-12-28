@@ -24,6 +24,12 @@ extends RefCounted
 ## O ExpeditionManager sorteia a seed de cada expedição, mostra no
 ## HUD/relatório e aceita seed forçada via ExpeditionState.forced_seed
 ## (para reproduzir um mapa ou testar).
+##
+## Arena (28/12/2026): generate_arena(seed) gera UMA grande sala com
+## paredes só no perímetro — cenário padrão da expedição por enquanto,
+## para testar mecânicas/waves sem a dungeon aleatória. O BSP continua
+## aqui, desligado pela configuração do ExpeditionManager
+## (scenario_mode), para voltar quando a exploração estiver melhor.
 
 const TILE_SIZE := 16
 const SOURCE_ID := 6 # Dungeon_Tileset.png no tileset.tres
@@ -50,6 +56,8 @@ var extra_loop_corridors := 2
 var enemy_spawn_min_distance := 22
 
 var seed_value: int = 0
+## true quando o mapa é a arena de sala única (generate_arena).
+var is_arena: bool = false
 var rooms: Array[Rect2i] = []
 ## Grafo de salas: índice -> Array[int] de salas vizinhas por corredor.
 var room_graph: Dictionary = {}
@@ -69,7 +77,7 @@ var enemy_spawn_cells: Array[Vector2i] = []
 
 var _rng := RandomNumberGenerator.new()
 
-func generate(p_seed: int) -> void:
+func _reset(p_seed: int) -> void:
 	seed_value = p_seed
 	_rng.seed = p_seed
 	rooms.clear()
@@ -78,6 +86,39 @@ func generate(p_seed: int) -> void:
 	floor_cells.clear()
 	cell_room.clear()
 	enemy_spawn_cells.clear()
+
+## Arena: uma grande sala única, paredes no perímetro, time de um
+## lado (oeste) e inimigos entrando pelas bordas distantes (leste,
+## nordeste e sudeste) em waves. Mesmo contrato do BSP (rooms,
+## floor_cells, spawns, paint), então manager/IA não mudam.
+func generate_arena(p_seed: int) -> void:
+	_reset(p_seed)
+	is_arena = true
+	var arena := Rect2i(Vector2i(3, 3), map_size - Vector2i(6, 6))
+	rooms.append(arena)
+	room_graph[0] = []
+	_carve_rect(arena)
+	team_room = 0
+	team_spawn_cell = Vector2i(arena.position.x + 7, _center(arena).y)
+	_assign_cells_to_rooms()
+	# Bordas distantes: coluna leste inteira + fileiras norte/sul da
+	# metade leste, espaçadas para a wave não nascer empilhada.
+	var dist := bfs_distances(team_spawn_cell)
+	var candidates: Array[Vector2i] = []
+	var east_x := arena.position.x + arena.size.x - 4
+	for y in range(arena.position.y + 3,
+			arena.position.y + arena.size.y - 3, 6):
+		candidates.append(Vector2i(east_x, y))
+	for x in range(_center(arena).x, east_x, 8):
+		candidates.append(Vector2i(x, arena.position.y + 3))
+		candidates.append(Vector2i(x, arena.position.y + arena.size.y - 4))
+	candidates.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
+		return int(dist.get(a, 0)) > int(dist.get(b, 0)))
+	enemy_spawn_cells = candidates
+
+func generate(p_seed: int) -> void:
+	_reset(p_seed)
+	is_arena = false
 
 	var leaves: Array[Rect2i] = []
 	_split(Rect2i(Vector2i(1, 1), map_size - Vector2i(2, 2)), leaves)
@@ -361,33 +402,113 @@ func paint(floor_layer: TileMapLayer, wall_layer: TileMapLayer) -> void:
 			wall_layer.set_cell(cell + offset, SOURCE_ID,
 				_wall_tile_for(cell, paint_rng))
 
-## Tile de parede conforme os lados expostos ao chão. Todos os tiles
-## de moldura devolvidos têm colisão; o vazio longe do chão usa o
-## tile escuro sem colisão (inalcançável atrás do anel).
-func _wall_tile_for(cell: Vector2i, rng: RandomNumberGenerator) -> Vector2i:
-	var floor_south := floor_cells.has(cell + Vector2i.DOWN)
-	var floor_north := floor_cells.has(cell + Vector2i.UP)
-	var floor_east := floor_cells.has(cell + Vector2i.RIGHT)
-	var floor_west := floor_cells.has(cell + Vector2i.LEFT)
-	if not (floor_south or floor_north or floor_east or floor_west):
-		# Diagonal encostada em canto de sala também precisa colidir.
-		for dir in [Vector2i(1, 1), Vector2i(1, -1), Vector2i(-1, 1),
-				Vector2i(-1, -1)]:
-			if floor_cells.has(cell + dir):
-				return Vector2i(2, 0)
+## Máscara de vizinhos com chão, para a seleção de tile de parede.
+const MASK_N := 1
+const MASK_E := 2
+const MASK_S := 4
+const MASK_W := 8
+const MASK_NE := 16
+const MASK_SE := 32
+const MASK_SW := 64
+const MASK_NW := 128
+
+func _floor_mask(cell: Vector2i) -> int:
+	var mask := 0
+	if floor_cells.has(cell + Vector2i.UP):
+		mask |= MASK_N
+	if floor_cells.has(cell + Vector2i.RIGHT):
+		mask |= MASK_E
+	if floor_cells.has(cell + Vector2i.DOWN):
+		mask |= MASK_S
+	if floor_cells.has(cell + Vector2i.LEFT):
+		mask |= MASK_W
+	if floor_cells.has(cell + Vector2i(1, -1)):
+		mask |= MASK_NE
+	if floor_cells.has(cell + Vector2i(1, 1)):
+		mask |= MASK_SE
+	if floor_cells.has(cell + Vector2i(-1, 1)):
+		mask |= MASK_SW
+	if floor_cells.has(cell + Vector2i(-1, -1)):
+		mask |= MASK_NW
+	return mask
+
+## Tile de parede conforme os lados/diagonais expostos ao chão
+## (função pura, testável). A moldura do tileset é um retângulo
+## 6x5: cantos (0,0)/(5,0)/(0,4)/(5,4), topo (1..4,0), base
+## (1..4,4), esquerda (0,1..3) e direita (5,1..3) — todos com
+## colisão. `variant` só varia o tile reto (textura), nunca o canto.
+##
+## Correção dos cantos (28/12/2026): a versão anterior só olhava os
+## 4 lados, então canto côncavo (degrau de corredor: chão de um lado
+## e na diagonal) ganhava tile reto e célula só-diagonal ganhava
+## sempre o tile de topo (2,0), quebrando a moldura nos cantos.
+static func wall_tile_for_mask(mask: int, variant: int = 0) -> Vector2i:
+	if mask == 0:
 		return VOID_TILE
-	if floor_south and floor_east:
-		return Vector2i(0, 0)
-	if floor_south and floor_west:
-		return Vector2i(5, 0)
-	if floor_north and floor_east:
-		return Vector2i(0, 4)
-	if floor_north and floor_west:
+	var n := mask & MASK_N != 0
+	var e := mask & MASK_E != 0
+	var s := mask & MASK_S != 0
+	var w := mask & MASK_W != 0
+	var sides := int(n) + int(e) + int(s) + int(w)
+	if sides == 0:
+		# Só diagonal: canto da moldura voltado para o chão diagonal,
+		# para fechar o anel sem tile reto fora do lugar.
+		if mask & MASK_SE:
+			return Vector2i(0, 0)
+		if mask & MASK_SW:
+			return Vector2i(5, 0)
+		if mask & MASK_NE:
+			return Vector2i(0, 4)
 		return Vector2i(5, 4)
-	if floor_south:
-		return Vector2i(rng.randi_range(1, 4), 0)
-	if floor_north:
-		return Vector2i(rng.randi_range(1, 4), 4)
-	if floor_east:
-		return Vector2i(0, rng.randi_range(1, 3))
-	return Vector2i(5, rng.randi_range(1, 3))
+	if sides >= 3:
+		# Ponta de parede cercada de chão: tile reto do lado livre
+		# (ou de topo, se cercada dos 4 lados).
+		if not n:
+			return Vector2i(1 + variant % 4, 0)
+		if not s:
+			return Vector2i(1 + variant % 4, 4)
+		if not w:
+			return Vector2i(0, 1 + variant % 3)
+		return Vector2i(5, 1 + variant % 3)
+	if sides == 2:
+		# Canto convexo (dois lados vizinhos) ou parede entre dois
+		# chãos opostos (corredor dos dois lados: tile reto).
+		if s and e:
+			return Vector2i(0, 0)
+		if s and w:
+			return Vector2i(5, 0)
+		if n and e:
+			return Vector2i(0, 4)
+		if n and w:
+			return Vector2i(5, 4)
+		if s and n:
+			return Vector2i(1 + variant % 4, 0)
+		return Vector2i(0, 1 + variant % 3)
+	# Um lado só: se há chão na diagonal além do canto, é degrau
+	# (canto côncavo) e o tile de canto fecha a moldura; senão reto.
+	if s:
+		if mask & MASK_SE and not (mask & MASK_SW):
+			return Vector2i(5, 0)
+		if mask & MASK_SW and not (mask & MASK_SE):
+			return Vector2i(0, 0)
+		return Vector2i(1 + variant % 4, 0)
+	if n:
+		if mask & MASK_NE and not (mask & MASK_NW):
+			return Vector2i(5, 4)
+		if mask & MASK_NW and not (mask & MASK_NE):
+			return Vector2i(0, 4)
+		return Vector2i(1 + variant % 4, 4)
+	if e:
+		if mask & MASK_NE and not (mask & MASK_SE):
+			return Vector2i(0, 0)
+		if mask & MASK_SE and not (mask & MASK_NE):
+			return Vector2i(0, 4)
+		return Vector2i(0, 1 + variant % 3)
+	if mask & MASK_NW and not (mask & MASK_SW):
+		return Vector2i(5, 0)
+	if mask & MASK_SW and not (mask & MASK_NW):
+		return Vector2i(5, 4)
+	return Vector2i(5, 1 + variant % 3)
+
+func _wall_tile_for(cell: Vector2i, rng: RandomNumberGenerator) -> Vector2i:
+	return wall_tile_for_mask(_floor_mask(cell), rng.randi_range(0, 3))

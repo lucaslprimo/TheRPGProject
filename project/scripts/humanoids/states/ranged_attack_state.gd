@@ -1,4 +1,4 @@
- extends State
+extends State
 
 @export var atkcp: ShootingComponent
 @export var dash_speed: int = 10

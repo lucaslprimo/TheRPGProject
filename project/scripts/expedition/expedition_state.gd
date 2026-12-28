@@ -1,15 +1,23 @@
 extends Node
 
 ## Estado do modo idle que sobrevive ao reload da cena entre expedições
-## (autoload "ExpeditionState"): pesos de treinamento do herói, contagem
-## de expedições e resultado da última. Outros modos não usam isto.
+## (autoload "ExpeditionState"): composição do time, contagem de
+## expedições e resultado da última. Outros modos não usam isto.
+##
+## A personalidade de cada aventureiro vem da classe
+## (AdventurerClass); `weights` ficou só por compatibilidade.
 
 var weights: Dictionary = {
 	"aggression": 1.0,
 	"caution": 1.0,
-	"greed": 0.8,
+	"greed": 0.0,
 	"skill_use": 1.0,
+	"support": 0.0,
 }
+
+## Classes do time (SkinManager.SkinHumanoid), na ordem de envio.
+## Começa com um aventureiro; o jogador adiciona mais no laboratório.
+var team_classes: Array[int] = [SkinManager.SkinHumanoid.ARCHER]
 
 var expedition_number: int = 0
 var total_kills: int = 0

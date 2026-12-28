@@ -55,7 +55,10 @@ func _fire_attack():
 	
 	if atkcp.aiming_time > 0.2:
 		var tween = create_tween()
-		tween.tween_property(owner, "position", owner.global_position + (state_machine.input_handler.get_aim_dir() * dash_speed * -1), dash_duration)
+		var destination := Utils.clamped_move_destination(
+			owner as CharacterBody2D,
+			owner.global_position + state_machine.input_handler.get_aim_dir() * dash_speed * -1)
+		tween.tween_property(owner, "position", destination, dash_duration)
 	
 	atkcp.fire(weapon_node.transform.x.normalized())
 	is_aiming = false

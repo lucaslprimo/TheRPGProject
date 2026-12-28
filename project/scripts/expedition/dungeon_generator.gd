@@ -376,6 +376,23 @@ func team_spawn_world() -> Vector2:
 func room_center_world(room: int) -> Vector2:
 	return cell_to_world(_center(rooms[room]))
 
+## Retângulo jogável (chão) em coordenadas de mundo: clamp de
+## segurança para ninguém sair do cenário, mesmo se um deslocamento
+## escapar da colisão.
+func playable_bounds_world() -> Rect2:
+	if floor_cells.is_empty():
+		return bounds_world()
+	var min_cell := Vector2i(99999, 99999)
+	var max_cell := Vector2i(-99999, -99999)
+	for cell in floor_cells:
+		min_cell.x = mini(min_cell.x, cell.x)
+		min_cell.y = mini(min_cell.y, cell.y)
+		max_cell.x = maxi(max_cell.x, cell.x)
+		max_cell.y = maxi(max_cell.y, cell.y)
+	var top_left := cell_to_world(min_cell) - Vector2.ONE * TILE_SIZE / 2.0
+	var bottom_right := cell_to_world(max_cell) + Vector2.ONE * TILE_SIZE / 2.0
+	return Rect2(top_left, bottom_right - top_left)
+
 func bounds_world() -> Rect2:
 	return Rect2(cell_to_world(Vector2i(-2, -2)),
 		Vector2(map_size + Vector2i(4, 4)) * TILE_SIZE)

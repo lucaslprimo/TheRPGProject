@@ -24,7 +24,11 @@ func use():
 		audio_player.pitch_scale = randf_range(1, 1.2)
 		audio_player.play()
 		var tween = create_tween()
-		tween.tween_property(owner, "position", owner.global_position + (direction * dash_distance), dash_duration)
+		# Destino limitado pela parede: dash não atravessa nem sai do mapa.
+		var destination := Utils.clamped_move_destination(
+			owner as CharacterBody2D,
+			owner.global_position + direction * dash_distance)
+		tween.tween_property(owner, "position", destination, dash_duration)
 		await get_tree().create_timer(dash_duration).timeout
 		finished.emit()
 		trail_particles.emitting = false

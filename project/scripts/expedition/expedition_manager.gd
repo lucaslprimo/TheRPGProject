@@ -336,9 +336,26 @@ func _process(delta: float) -> void:
 	if _in_expedition:
 		_expedition_time += delta
 		_track_enemies()
+		_clamp_members_to_scenario()
 		_update_waves(delta)
 		_update_camera()
 		_update_hud()
+
+## Clamp de segurança: mesmo se um dash/knockback escapar da
+## colisão, nenhum aventureiro sai dos limites jogáveis do cenário.
+func _clamp_members_to_scenario() -> void:
+	if _generator == null:
+		return
+	var bounds := _generator.playable_bounds_world().grow(-10.0)
+	for member in members:
+		if member["rescued"]:
+			continue
+		var body := member["body"] as Node2D
+		body.global_position = Vector2(
+			clampf(body.global_position.x, bounds.position.x,
+				bounds.position.x + bounds.size.x),
+			clampf(body.global_position.y, bounds.position.y,
+				bounds.position.y + bounds.size.y))
 
 func _update_camera() -> void:
 	var camera := _dungeon.get_node_or_null("Camera2D") if _dungeon else null

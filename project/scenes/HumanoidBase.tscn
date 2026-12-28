@@ -1,4 +1,4 @@
-[gd_scene load_steps=77 format=3 uid="uid://c8xs5tiuk8csl"]
+[gd_scene load_steps=78 format=3 uid="uid://c8xs5tiuk8csl"]
 
 [ext_resource type="Script" uid="uid://dkn878huqsmrg" path="res://project/scripts/humanoids/humanoid_base.gd" id="1_e3xw2"]
 [ext_resource type="Texture2D" uid="uid://bj1tn7or31ghj" path="res://project/assets/Characters/Shadow.png" id="1_x2all"]
@@ -40,6 +40,7 @@
 [ext_resource type="Script" uid="uid://bnsa1nw6t1hio" path="res://project/scripts/humanoids/skills/skill_dash.gd" id="34_w6hqh"]
 [ext_resource type="Script" uid="uid://cbfll8y3811db" path="res://project/scripts/humanoids/skills/skill_sword_dash.gd" id="40_sword"]
 [ext_resource type="AudioStream" uid="uid://cuxifucmy1v7m" path="res://project/assets/audio/sfx/Magic & Skill/Fx.wav" id="35_j5jca"]
+[ext_resource type="Script" uid="uid://dks04t5ecf8rf" path="res://project/scripts/humanoids/skills/skill_bow_tumble.gd" id="41_bow"]
 [ext_resource type="AudioStream" uid="uid://berqabx4l1o02" path="res://project/assets/audio/sfx/Jump & Bounce/Jump3.wav" id="38_aowpv"]
 
 [sub_resource type="CircleShape2D" id="CircleShape2D_lftxd"]
@@ -1674,7 +1675,7 @@ skills_axe = {
 "dash": NodePath("SkillDash")
 }
 skills_bow = {
-"dash": NodePath("SkillDash")
+"dash": NodePath("SkillBowTumble")
 }
 anim_ctrl = NodePath("../AnimCtrl")
 
@@ -1701,6 +1702,13 @@ script = ExtResource("16_7ub6x")
 
 [node name="CollisionShape2D" type="CollisionShape2D" parent="SkillManager/SkillSwordDash/HitBox"]
 shape = SubResource("CircleShape2D_sword")
+
+[node name="SkillBowTumble" type="Node2D" parent="SkillManager" node_paths=PackedStringArray("hurtbox", "trail_particles")]
+script = ExtResource("41_bow")
+cooldown = 0.8
+hurtbox = NodePath("../../Hurtbox")
+trail_particles = NodePath("../../TrailDash")
+tumble_sound = ExtResource("35_j5jca")
 
 [node name="CollectorComponent" type="Area2D" parent="."]
 visible = false

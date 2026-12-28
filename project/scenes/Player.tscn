@@ -65,7 +65,7 @@ skills_axe = {
 "dash": NodePath("SkillDash")
 }
 skills_bow = {
-"dash": NodePath("SkillDash")
+"dash": NodePath("SkillBowTumble")
 }
 skills_hand = {
 "dash": NodePath("SkillDash")

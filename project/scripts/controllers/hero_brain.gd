@@ -33,6 +33,7 @@ const ACTION_RECOVER := "recover"
 const ACTION_DODGE := "dodge"
 const ACTION_COLLECT := "collect"
 const ACTION_EXPLORE := "explore"
+const ACTION_HEAL := "heal"
 
 const ACTION_LABELS := {
 	ACTION_HUNT: "Caçar / atacar",
@@ -41,6 +42,7 @@ const ACTION_LABELS := {
 	ACTION_DODGE: "Desviar (skill)",
 	ACTION_COLLECT: "Coletar item",
 	ACTION_EXPLORE: "Explorar",
+	ACTION_HEAL: "Curar aliado",
 }
 
 @export var decision_interval: float = 0.15
@@ -72,13 +74,22 @@ const ACTION_LABELS := {
 ## Suavização da direção final (maior = responde mais rápido, sem tremida).
 @export var steer_smoothing: float = 10.0
 
-## Pesos de treinamento, ajustáveis pelo mago (0.0 a 2.0).
+## Pesos de personalidade (0.0 a 2.0). No modo idle vêm da classe
+## (AdventurerClass); sliders são só ajuste fino/debug por membro.
 var weights: Dictionary = {
 	"aggression": 1.0,
 	"caution": 1.0,
-	"greed": 0.8,
+	"greed": 0.0,
 	"skill_use": 1.0,
+	"support": 0.0,
 }
+
+## Classe do aventureiro (SkinManager.SkinHumanoid) e papel no time.
+var class_id: int = -1
+var is_healer: bool = false
+## Aventureiros de expedição já nascem equipados: nunca coletam arma
+## do cenário. (Coleta continua existindo para outros usos/testes.)
+var can_collect: bool = false
 
 var body: CharacterBody2D
 var health: HealthComponent
@@ -88,6 +99,8 @@ var current_action: String = ACTION_EXPLORE
 var current_scores: Dictionary = {}
 var target_enemy: Node2D
 var target_item: Node2D
+## Aliado mais necessitado de cura (só Healer).
+var target_ally: Node2D
 
 var _move_vector: Vector2 = Vector2.ZERO
 ## Direção "crua" que a decisão pediu; o steering (zigue-zague de fuga +
@@ -120,6 +133,16 @@ func setup(p_body: CharacterBody2D, p_health: HealthComponent, p_equipment: Equi
 	_aim_pos = body.global_position
 	_explore_point = body.global_position
 
+## Aplica a personalidade/distâncias da classe (AdventurerClass).
+func apply_class(p_class_id: int) -> void:
+	class_id = p_class_id
+	is_healer = p_class_id == SkinManager.SkinHumanoid.HEALER
+	var def := AdventurerClass.definition(p_class_id)
+	weights = (def["weights"] as Dictionary).duplicate()
+	ranged_attack_range = def.get("ranged_attack_range", ranged_attack_range)
+	ranged_preferred_distance = def.get(
+		"ranged_preferred_distance", ranged_preferred_distance)
+
 func set_active(value: bool) -> void:
 	_active = value
 	if not value:
@@ -135,6 +158,9 @@ func _process(delta: float) -> void:
 	# próximo frame, para nunca continuar mirando/atacando um corpo morto.
 	if target_enemy != null and not _is_alive(target_enemy):
 		target_enemy = null
+		_decision_timer = 0.0
+	if target_ally != null and not _is_alive(target_ally):
+		target_ally = null
 		_decision_timer = 0.0
 	_attack_timer -= delta
 	_dodge_timer -= delta
@@ -265,12 +291,16 @@ static func compute_scores(ctx: Dictionary, w: Dictionary) -> Dictionary:
 	var enemies_near: int = ctx.get("enemies_near", 0)
 	var item_dist: float = ctx.get("item_dist", -1.0)
 	var unarmed: bool = ctx.get("unarmed", false)
+	var collect_allowed: bool = ctx.get("collect_allowed", true)
+	var ally_missing_ratio: float = ctx.get("ally_missing_ratio", 0.0)
+	var ally_dist: float = ctx.get("ally_dist", -1.0)
 	var dodge_ready: bool = ctx.get("dodge_ready", true)
 
 	var aggression: float = w.get("aggression", 1.0)
 	var caution: float = w.get("caution", 1.0)
 	var greed: float = w.get("greed", 0.8)
 	var skill_use: float = w.get("skill_use", 1.0)
+	var support: float = w.get("support", 0.0)
 
 	var hurt := 1.0 - hp
 	var has_enemy := enemy_dist >= 0.0
@@ -296,14 +326,22 @@ static func compute_scores(ctx: Dictionary, w: Dictionary) -> Dictionary:
 		dodge = skill_use * (0.9 + hurt + 0.25 * float(maxi(enemies_near - 1, 0)))
 
 	var collect := 0.0
-	if item_dist >= 0.0:
+	if collect_allowed and item_dist >= 0.0:
 		collect = greed * clampf(1.1 - item_dist / 550.0, 0.1, 1.1)
 		if unarmed:
 			collect *= 1.7
 		if hp < 0.35:
 			collect *= 0.3
 
+	# Curar: prioridade do Healer quando há aliado machucado. Cai se o
+	# próprio Healer está quase morrendo (aí recuar/recuperar vence).
+	var heal := 0.0
+	if support > 0.0 and ally_dist >= 0.0 and ally_missing_ratio > 0.08:
+		heal = support * (0.6 + ally_missing_ratio * 1.6)
+		heal *= clampf(hp * 2.0, 0.25, 1.0)
+
 	return {
+		ACTION_HEAL: heal,
 		ACTION_HUNT: hunt,
 		ACTION_RETREAT: retreat,
 		ACTION_RECOVER: recover,
@@ -323,7 +361,8 @@ static func best_action(scores: Dictionary) -> String:
 
 func _decide() -> void:
 	target_enemy = _nearest_in_group(&"enemies", true)
-	target_item = _nearest_in_group(&"items")
+	target_item = _nearest_in_group(&"items") if can_collect else null
+	target_ally = _most_needy_ally() if is_healer else null
 	var enemy_dist := -1.0
 	var enemies_near := 0
 	if target_enemy:
@@ -335,6 +374,13 @@ func _decide() -> void:
 	var item_dist := -1.0
 	if target_item:
 		item_dist = body.global_position.distance_to(target_item.global_position)
+	var ally_dist := -1.0
+	var ally_missing := 0.0
+	if target_ally:
+		ally_dist = body.global_position.distance_to(target_ally.global_position)
+		var ally_health := target_ally.get_node_or_null("HealthComponent") as HealthComponent
+		if ally_health:
+			ally_missing = 1.0 - ally_health.hp_ratio()
 
 	var weapon := equipment.get_selected_weapon() if equipment else null
 	var ctx := {
@@ -344,6 +390,9 @@ func _decide() -> void:
 		"item_dist": item_dist,
 		"unarmed": weapon != null and weapon.name == "unarmed",
 		"dodge_ready": _dodge_timer <= 0.0,
+		"collect_allowed": can_collect,
+		"ally_dist": ally_dist,
+		"ally_missing_ratio": ally_missing,
 	}
 	current_scores = compute_scores(ctx, weights)
 	var action := best_action(current_scores)
@@ -361,6 +410,21 @@ func _execute(action: String, weapon: WeaponData, enemy_dist: float, item_dist: 
 		_flee_phase = randf() * TAU
 	_fleeing = fleeing_now
 	match action:
+		ACTION_HEAL:
+			if target_ally == null or not _is_alive(target_ally):
+				_desired_move = Vector2.ZERO
+				return
+			_aim_pos = target_ally.global_position
+			var to_ally := target_ally.global_position - body.global_position
+			var ally_dist_now := to_ally.length()
+			if ally_dist_now > ranged_attack_range:
+				_desired_move = to_ally.normalized()
+			elif ally_dist_now < ranged_preferred_distance * 0.55:
+				_desired_move = -to_ally.normalized()
+				_try_attack(true)
+			else:
+				_desired_move = Vector2.ZERO
+				_try_attack(true)
 		ACTION_HUNT:
 			if target_enemy == null:
 				_desired_move = Vector2.ZERO
@@ -408,6 +472,16 @@ func _execute(action: String, weapon: WeaponData, enemy_dist: float, item_dist: 
 				_desired_move = Vector2.ZERO
 				interact.emit()
 		_:
+			# Sem inimigo: quem não é linha de frente acompanha o time
+			# (âncora = Warrior ou aliado mais perto) em vez de vagar
+			# sozinho para longe. Warrior explora e puxa o time.
+			var anchor := _team_anchor()
+			if anchor != null:
+				var to_anchor := anchor.global_position - body.global_position
+				_aim_pos = anchor.global_position
+				_desired_move = to_anchor.normalized() \
+					if to_anchor.length() > 85.0 else Vector2.ZERO
+				return
 			if _explore_timer <= 0.0 or body.global_position.distance_to(_explore_point) < 24.0:
 				_explore_timer = randf_range(3.0, 6.0)
 				_explore_point = Vector2(
@@ -434,6 +508,51 @@ static func _is_alive(node: Node) -> bool:
 	var health := node.get_node_or_null("HealthComponent") as HealthComponent
 	return health == null or health.alive
 
+## Aliado vivo mais necessitado: maior fração de HP faltando.
+func _most_needy_ally() -> Node2D:
+	var best: Node2D = null
+	var best_missing := 0.08
+	for node in get_tree().get_nodes_in_group(&"adventurers"):
+		if not is_instance_valid(node) or not (node is Node2D) or node == body:
+			continue
+		if not _is_alive(node):
+			continue
+		if body.global_position.distance_to(node.global_position) > perception_range:
+			continue
+		var ally_health := node.get_node_or_null("HealthComponent") as HealthComponent
+		if ally_health == null:
+			continue
+		var missing := 1.0 - ally_health.hp_ratio()
+		if missing > best_missing:
+			best_missing = missing
+			best = node
+	return best
+
+## Âncora do time para acompanhar: Warrior vivo mais perto, senão o
+## aliado vivo mais perto. O próprio Warrior não tem âncora (ele lidera).
+func _team_anchor() -> Node2D:
+	if class_id == SkinManager.SkinHumanoid.WARRIOR:
+		return null
+	var best: Node2D = null
+	var best_dist := INF
+	var best_warrior: Node2D = null
+	var best_warrior_dist := INF
+	for node in get_tree().get_nodes_in_group(&"adventurers"):
+		if not is_instance_valid(node) or not (node is Node2D) or node == body:
+			continue
+		if not _is_alive(node):
+			continue
+		var dist: float = body.global_position.distance_to(node.global_position)
+		if dist < best_dist:
+			best_dist = dist
+			best = node
+		var other_brain := node.get_node_or_null("HeroBrain") as HeroBrain
+		if other_brain and other_brain.class_id == SkinManager.SkinHumanoid.WARRIOR \
+				and dist < best_warrior_dist:
+			best_warrior_dist = dist
+			best_warrior = node
+	return best_warrior if best_warrior != null else best
+
 func _nearest_in_group(group: StringName, require_alive: bool = false) -> Node2D:
 	var best: Node2D = null
 	var best_dist := perception_range
@@ -459,9 +578,12 @@ func get_movement_vector() -> Vector2:
 	return _move_vector if _active else Vector2.ZERO
 
 func get_aim_pos() -> Vector2:
-	# Mira viva: inimigo atual (vivo) tem prioridade em qualquer ação,
-	# inclusive fugindo/coletando. Sem inimigo, vale o ponto da decisão
-	# (item, ponto de exploração).
+	# Curando, a mira é o aliado. Senão, mira viva no inimigo atual em
+	# qualquer ação, inclusive fugindo. Sem inimigo, vale o ponto da
+	# decisão (âncora do time, exploração).
+	if current_action == ACTION_HEAL and target_ally != null \
+			and _is_alive(target_ally):
+		return target_ally.global_position
 	if target_enemy != null and _is_alive(target_enemy):
 		return target_enemy.global_position
 	return _aim_pos

@@ -52,9 +52,22 @@ func _something_in_area(_body: Area2D):
 		target = _body
 
 func process():
-	if always_target_player and (target == null or not is_instance_valid(target)):
-		# Sem range de detecção: o alvo é sempre o player/herói.
-		target = get_tree().get_first_node_in_group(&"players") as Node2D
+	if always_target_player:
+		# Sem range de detecção: alvo é o membro do time vivo mais
+		# perto (reavalia sempre; membro resgatado sai do grupo).
+		var best: Node2D = null
+		var best_dist := INF
+		for node in get_tree().get_nodes_in_group(&"players"):
+			if not is_instance_valid(node) or not (node is Node2D):
+				continue
+			var node_health := node.get_node_or_null("HealthComponent") as HealthComponent
+			if node_health and not node_health.alive:
+				continue
+			var dist: float = body.global_position.distance_to(node.global_position)
+			if dist < best_dist:
+				best_dist = dist
+				best = node
+		target = best
 	if target:
 		last_direction = (target.global_position - body.global_position).normalized()
 		if body.global_position.distance_to(target.global_position) > attack_distance:

@@ -91,6 +91,10 @@ func _init() -> void:
 		check(far_ai.always_target_player, "inimigo da expedicao sem range de deteccao")
 		check(far_ai.target != null, "inimigo ja spawna com o heroi como alvo")
 		# Bem longe do heroi (awareness antigo tem raio ~127).
+		# Teleporte artificial: limpa a rota de salas para testar a
+		# perseguicao direta, sem o waypoint da dungeon procedural.
+		far_ai.route_points = []
+		loop._route_refresh_left = 999.0
 		far_enemy.global_position = loop.hero.global_position + Vector2(600, 0)
 		for i in 10:
 			await physics_frame
@@ -406,7 +410,109 @@ func _init() -> void:
 		and state.last_result.get("team_size") == 4,
 		"relatorio reflete o time (4 resgatados de 4)")
 
-	# 10) Regressao do playtest de 28/12/2026: membro adicionado pelo
+	# 10) Dungeon procedural + waves.
+	var gen_ok := true
+	for s in [1, 42, 777, 20261228]:
+		var gen := DungeonGenerator.new()
+		gen.generate(s)
+		if not gen.is_fully_connected() or gen.rooms.size() < 5 \
+				or gen.enemy_spawn_cells.is_empty() \
+				or not gen.floor_cells.has(gen.team_spawn_cell):
+			gen_ok = false
+		var far_room := gen.room_at_world(
+			gen.cell_to_world(gen.enemy_spawn_cells[0]))
+		if gen.room_route(far_room, gen.team_room).is_empty():
+			gen_ok = false
+	check(gen_ok, "procedural: seeds geram dungeon conexa com spawn longe")
+	var gen_a := DungeonGenerator.new()
+	gen_a.generate(424242)
+	var gen_b := DungeonGenerator.new()
+	gen_b.generate(424242)
+	check(gen_a.rooms == gen_b.rooms
+		and gen_a.team_spawn_cell == gen_b.team_spawn_cell,
+		"procedural: mesma seed gera o mesmo mapa")
+	# Pintura: chao do tileset do projeto e parede com colisao.
+	var paint_floor := TileMapLayer.new()
+	var paint_walls := TileMapLayer.new()
+	var tileset: TileSet = load("res://project/resources/tileset.tres")
+	paint_floor.tile_set = tileset
+	paint_walls.tile_set = tileset
+	root.add_child(paint_floor)
+	root.add_child(paint_walls)
+	gen_a.paint(paint_floor, paint_walls)
+	var offset := -gen_a.map_size / 2
+	var floor_source := paint_floor.get_cell_source_id(
+		gen_a.team_spawn_cell + offset)
+	var wall_collision_ok := false
+	for dir in [Vector2i.RIGHT, Vector2i.LEFT, Vector2i.DOWN, Vector2i.UP]:
+		var probe := gen_a.team_spawn_cell
+		while gen_a.floor_cells.has(probe):
+			probe += dir
+		var data := paint_walls.get_cell_tile_data(probe + offset)
+		if data and data.get_collision_polygons_count(0) > 0:
+			wall_collision_ok = true
+	check(floor_source == DungeonGenerator.SOURCE_ID and wall_collision_ok,
+		"procedural: pintura usa tileset do projeto e parede colide")
+	paint_floor.queue_free()
+	paint_walls.queue_free()
+
+	loop.queue_free()
+	await process_frame
+	paused = false
+	state.forced_seed = 424242
+	state.team_classes = [SkinManager.SkinHumanoid.ARCHER] as Array[int]
+	loop = scene.instantiate()
+	root.add_child(loop)
+	await process_frame
+	await process_frame
+	check(loop._dungeon_seed == 424242 and loop._generator.is_fully_connected(),
+		"expedicao usa a seed forcada e mapa conexo")
+	check(get_nodes_in_group(&"enemies").is_empty(),
+		"laboratorio sem inimigos (spawner fixo removido neste modo)")
+	check(loop.hero.global_position.distance_to(
+		loop._generator.team_spawn_world()) < 80.0,
+		"time spawna na sala inicial da dungeon procedural")
+	check(loop.wave_enemy_count(1, 1) == 4
+		and loop.wave_enemy_count(1, 4) == 10
+		and loop.wave_enemy_count(2, 4) == 12
+		and loop.wave_enemy_count(3, 4) == 14
+		and loop.wave_enemy_count(50, 6) == loop.wave_max_enemies,
+		"waves escalam com time e numero da onda (com teto)")
+	loop._start_expedition()
+	await physics_frame
+	await physics_frame
+	check(loop._wave == 1 and loop._alive_enemy_count() == 4,
+		"onda 1 spawna a quantidade esperada p/ time solo")
+	var wave_enemies := get_nodes_in_group(&"enemies")
+	var min_enemy_dist := INF
+	var routed := 0
+	for enemy in wave_enemies:
+		min_enemy_dist = minf(min_enemy_dist,
+			enemy.global_position.distance_to(loop.hero.global_position))
+		var ai := enemy.get_node("EnemyAIComponenent") as EnemyAIComponenent
+		if ai.always_target_player and not ai.route_points.is_empty():
+			routed += 1
+	check(min_enemy_dist > 200.0,
+		"onda spawna longe do time (min %.0fpx)" % min_enemy_dist)
+	check(routed == wave_enemies.size(),
+		"inimigos da onda com rota de sala em sala ate o time")
+	# Limpar a onda -> pausa -> onda seguinte maior.
+	for enemy in wave_enemies:
+		(enemy.get_node("HealthComponent") as HealthComponent) \
+			.apply_damage(999)
+	for i in 10:
+		await process_frame
+	check(loop._waves_completed == 1 and loop._wave_pause_left > 0.0,
+		"onda limpa entra em pausa antes da proxima")
+	loop._wave_pause_left = 0.01
+	for i in 10:
+		await process_frame
+	await physics_frame
+	check(loop._wave == 2 and loop._alive_enemy_count() == 6,
+		"onda 2 vem maior apos a pausa (6 inimigos)")
+	state.forced_seed = 0
+
+	# 11) Regressao do playtest de 28/12/2026: membro adicionado pelo
 	# laboratorio (+ Warrior, + Healer) nascia com skin Hunter e
 	# desarmado, porque era configurado depois de entrar na arvore.
 	loop.queue_free()

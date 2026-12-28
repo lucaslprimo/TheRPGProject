@@ -11,7 +11,7 @@ config_version=5
 [application]
 
 config/name="TheRPGProject"
-run/main_scene="uid://ch1dvni24v37v"
+run/main_scene="res://project/scenes/ExpeditionLoop.tscn"
 config/features=PackedStringArray("4.5", "Forward Plus")
 run/max_fps=60
 config/icon="res://template/icon.png"
@@ -24,6 +24,7 @@ buses/default_bus_layout="res://template/default_bus_layout.tres"
 
 CameraShake="*res://project/scripts/components/camera_shake.gd"
 PopupText="*res://project/scripts/components/popup_text_component.gd"
+ExpeditionState="*res://project/scripts/expedition/expedition_state.gd"
 
 [display]
 

@@ -99,6 +99,22 @@ var weights: Dictionary = {
 ## Classe do aventureiro (SkinManager.SkinHumanoid) e papel no time.
 var class_id: int = -1
 var is_healer: bool = false
+var is_mage: bool = false
+## Cast parado (Healer/Mage, 28/12/2026): tempo de cast e range
+## vêm da definição da classe (AdventurerClass). Durante o cast o
+## corpo fica parado na pose do frame 23, piscando na cor do poder.
+## Healer: cura INSTANTÂNEA no fim do cast (sem projétil viajando,
+## que errava o Warrior em movimento); fora do range ele se aproxima
+## antes de castar. Mage: cast longo e só então solta o projétil em
+## área, mirado no agrupamento e na posição prevista do alvo.
+var cast_time: float = 0.0
+var cast_range: float = 220.0
+var is_casting: bool = false
+var _cast_timer: float = 0.0
+var _cast_kind: StringName = &"" # &"heal", &"smite" ou &"mage"
+var _cast_target: Node2D
+var _cast_blink_timer: float = 0.0
+var _anim_ctrl: HumanoideAnimController
 ## Aventureiros de expedição já nascem equipados: nunca coletam arma
 ## do cenário. (Coleta continua existindo para outros usos/testes.)
 var can_collect: bool = false
@@ -144,12 +160,16 @@ func setup(p_body: CharacterBody2D, p_health: HealthComponent, p_equipment: Equi
 	equipment = p_equipment
 	_aim_pos = body.global_position
 	_explore_point = body.global_position
+	_anim_ctrl = body.get_node_or_null("AnimCtrl") as HumanoideAnimController
 
 ## Aplica a personalidade/distâncias da classe (AdventurerClass).
 func apply_class(p_class_id: int) -> void:
 	class_id = p_class_id
 	is_healer = p_class_id == SkinManager.SkinHumanoid.HEALER
+	is_mage = p_class_id == SkinManager.SkinHumanoid.MAGE
 	var def := AdventurerClass.definition(p_class_id)
+	cast_time = def.get("cast_time", 0.0)
+	cast_range = def.get("cast_range", cast_range)
 	weights = (def["weights"] as Dictionary).duplicate()
 	formation_offset = def.get("formation_offset", Vector2.ZERO)
 	ranged_attack_range = def.get("ranged_attack_range", ranged_attack_range)
@@ -159,6 +179,8 @@ func apply_class(p_class_id: int) -> void:
 func set_active(value: bool) -> void:
 	_active = value
 	if not value:
+		# Resgate no meio do cast cancela o cast: nada é solto.
+		_cancel_cast()
 		_move_vector = Vector2.ZERO
 		_desired_move = Vector2.ZERO
 		_fleeing = false
@@ -182,6 +204,12 @@ func _process(delta: float) -> void:
 		_release_timer -= delta
 		if _release_timer < 0.0:
 			attack_release.emit()
+	if is_casting:
+		# Castando: parado, sem nova decisão até o cast terminar
+		# (o timer de release acima continua, é ele que solta o
+		# projétil do Mage no fim do cast).
+		_tick_cast(delta)
+		return
 	_decision_timer -= delta
 	if _decision_timer <= 0.0:
 		_decision_timer = decision_interval
@@ -373,7 +401,10 @@ static func best_action(scores: Dictionary) -> String:
 	return best
 
 func _decide() -> void:
-	target_enemy = _nearest_in_group(&"enemies", true)
+	# Mage mira agrupamento (dano em área): alvo é o inimigo com
+	# mais vizinhos dentro do raio da explosão, não o mais perto.
+	target_enemy = _best_cluster_enemy() if is_mage \
+		else _nearest_in_group(&"enemies", true)
 	target_item = _nearest_in_group(&"items") if can_collect else null
 	target_ally = _most_needy_ally() if is_healer else null
 	var enemy_dist := -1.0
@@ -429,37 +460,61 @@ func _execute(action: String, weapon: WeaponData, enemy_dist: float, item_dist: 
 				return
 			_aim_pos = target_ally.global_position
 			var to_ally := target_ally.global_position - body.global_position
-			var ally_dist_now := to_ally.length()
-			if ally_dist_now > ranged_attack_range:
+			# Cura instantânea com range: fora do range, aproxima até
+			# entrar (margem para não castar bem na borda); dentro,
+			# para e casta. Sem projétil viajando.
+			if to_ally.length() > cast_range * 0.92:
 				_desired_move = to_ally.normalized()
-			elif ally_dist_now < ranged_preferred_distance * 0.55:
-				_desired_move = -to_ally.normalized()
-				_try_attack(true)
 			else:
 				_desired_move = Vector2.ZERO
-				_try_attack(true)
+				_try_start_cast(&"heal", target_ally)
 		ACTION_HUNT:
 			if target_enemy == null:
 				_desired_move = Vector2.ZERO
 				return
 			_aim_pos = target_enemy.global_position
 			var to_enemy := target_enemy.global_position - body.global_position
-			var ranged := weapon != null and weapon.range_type == WeaponData.RangeType.RANGED
-			var range_limit := ranged_attack_range if ranged else melee_attack_range
-			if enemy_dist > range_limit:
-				_desired_move = to_enemy.normalized()
-			elif ranged and enemy_dist < ranged_preferred_distance * 0.6:
-				_desired_move = -to_enemy.normalized()
+			if is_healer:
+				# Ninguém para curar: dano instantâneo menor (metade
+				# da cura) em inimigo dentro do range de cast. Ele
+				# NÃO persegue inimigo para isso — fora do range,
+				# mantém formação com o time.
+				if enemy_dist <= cast_range * 0.92:
+					_desired_move = Vector2.ZERO
+					_try_start_cast(&"smite", target_enemy)
+				else:
+					_execute_explore()
+			elif is_mage:
+				# Cast longo parado; perto demais, recua para ganhar
+				# distância antes de castar (ele é lento, o inimigo
+				# também, então o kite funciona).
+				if enemy_dist > ranged_attack_range:
+					_desired_move = to_enemy.normalized()
+				elif enemy_dist < 55.0:
+					_desired_move = -to_enemy.normalized()
+				else:
+					_desired_move = Vector2.ZERO
+					_try_start_cast(&"mage", target_enemy)
 			else:
-				_desired_move = Vector2.ZERO
-				_try_attack(ranged)
+				var ranged := weapon != null and weapon.range_type == WeaponData.RangeType.RANGED
+				var range_limit := ranged_attack_range if ranged else melee_attack_range
+				if enemy_dist > range_limit:
+					_desired_move = to_enemy.normalized()
+				elif ranged and enemy_dist < ranged_preferred_distance * 0.6:
+					_desired_move = -to_enemy.normalized()
+				else:
+					_desired_move = Vector2.ZERO
+					_try_attack(ranged)
 		ACTION_RETREAT, ACTION_RECOVER:
 			if target_enemy:
 				# Corpo foge, mira fica no inimigo: com arco ele atira de
 				# cobertura na direção do inimigo enquanto recua (se o
 				# mago não zerou a agressividade). Melee não ataca fugindo.
 				_desired_move = (body.global_position - target_enemy.global_position).normalized()
-				var ranged := weapon != null and weapon.range_type == WeaponData.RangeType.RANGED
+				# Cobertura só do Archer: Healer/Mage precisam parar
+				# para castar, então fugindo eles só fogem.
+				var ranged := weapon != null and weapon.range_type == WeaponData.RangeType.RANGED \
+					and not is_healer and not is_mage
 				if ranged and enemy_dist <= ranged_attack_range \
 						and weights.get("aggression", 1.0) > 0.05:
 					_try_attack(true)
@@ -529,6 +584,168 @@ func _execute_explore() -> void:
 		_explore_point = best
 	_aim_pos = _explore_point
 	_desired_move = (_explore_point - body.global_position).normalized()
+
+
+## --- Cast parado (Healer/Mage) ---
+##
+## O cast é compromisso: durante cast_time o corpo fica parado na
+## pose do frame 23 piscando na cor do poder, sem nova decisão.
+## Dano sofrido não interrompe; resgate/morte cancela (set_active).
+## No fim: Healer aplica cura/dano instantâneo no alvo (se ele saiu
+## um pouco do range, completa — folga de 25%; se saiu muito ou
+## morreu, cancela sem efeito). Mage solta o projétil em área pelo
+## fluxo normal de ataque (attack -> mira -> attack_release), com
+## aiming_time_limit = cast_time no manager: cast completo = dano
+## cheio e precisão máxima, como o arco carregado.
+func _try_start_cast(kind: StringName, target: Node2D) -> void:
+	if is_casting or _attack_timer > 0.0 or target == null \
+			or not _is_alive(target):
+		return
+	is_casting = true
+	_cast_kind = kind
+	_cast_target = target
+	_cast_timer = cast_time
+	_cast_blink_timer = 0.0
+	_desired_move = Vector2.ZERO
+	_move_vector = Vector2.ZERO
+	_fleeing = false
+	if _anim_ctrl:
+		_anim_ctrl.set_casting_pose(true)
+	_blink_cast_color()
+	if kind == &"mage":
+		# Entra no estado de mira ranged já no início do cast; o
+		# projétil só sai no attack_release, cast_time depois.
+		attack.emit()
+		_release_timer = cast_time
+
+func _tick_cast(delta: float) -> void:
+	_desired_move = Vector2.ZERO
+	_move_vector = Vector2.ZERO
+	if health != null and not health.alive:
+		_cancel_cast()
+		return
+	_cast_blink_timer -= delta
+	if _cast_blink_timer <= 0.0:
+		_cast_blink_timer = 0.35
+		_blink_cast_color()
+	_cast_timer -= delta
+	if _cast_timer > 0.0:
+		return
+	var kind := _cast_kind
+	var target := _cast_target
+	_end_cast_pose()
+	if kind == &"mage":
+		# O projétil sai pelo attack_release (mesmo timer); aqui só
+		# encerra a pose e agenda o próximo cast.
+		_attack_timer = 0.5
+		return
+	_attack_timer = 0.35
+	if target == null or not _is_alive(target):
+		return
+	if body.global_position.distance_to(target.global_position) \
+			> cast_range * 1.25:
+		return # alvo saiu muito do range durante o cast: cancela
+	_apply_instant_cast(kind, target)
+
+func _cancel_cast() -> void:
+	if not is_casting:
+		return
+	_release_timer = -1.0
+	_end_cast_pose()
+
+func _end_cast_pose() -> void:
+	is_casting = false
+	_cast_kind = &""
+	_cast_target = null
+	if _anim_ctrl:
+		_anim_ctrl.set_casting_pose(false)
+
+## Piscadinha na cor do poder (verde Healer, violeta Mage), vinda
+## do FX configurado na arma.
+func _blink_cast_color() -> void:
+	var weapon := equipment.get_selected_weapon() if equipment else null
+	var skin := body.get_node_or_null("Skin") as Sprite2D
+	if weapon == null or skin == null:
+		return
+	var c := weapon.projectile_fx_color
+	Utils.flash_color(skin, Color(
+		0.35 + c.r * 1.8, 0.35 + c.g * 1.8, 0.35 + c.b * 1.8), 0.18)
+
+## Efeito instantâneo do Healer no fim do cast: explosão de
+## partículas acima dos sprites + flash + popup, direto no alvo,
+## sem projétil viajando. Cura = damage da arma (30); dano em
+## inimigo = metade (15), como era no projétil.
+func _apply_instant_cast(kind: StringName, target: Node2D) -> void:
+	var weapon := equipment.get_selected_weapon() if equipment else null
+	if weapon == null:
+		return
+	var hurtbox := target.get_node_or_null("Hurtbox") as Hurtbox
+	if hurtbox == null:
+		return
+	if kind == &"heal":
+		hurtbox.take_heal(weapon.damage)
+	else:
+		hurtbox.take_damage(maxi(1, weapon.damage / 2),
+			weapon.knockback_force, body.global_position)
+	ProjectileComponent.spawn_impact_fx(get_tree().root, target,
+		target.global_position, weapon.projectile_fx_texture,
+		weapon.projectile_fx_color, weapon.projectile_fx_frames, true)
+	var sound := body.get_node_or_null("WeaponSound") as AudioStreamPlayer2D
+	if sound:
+		sound.pitch_scale = randf_range(0.9, 1.1)
+		sound.play()
+
+## Alvo do Mage: inimigo vivo com mais vizinhos dentro do raio da
+## explosão (72px da arma); empate pelo mais perto.
+func _best_cluster_enemy() -> Node2D:
+	var weapon := equipment.get_selected_weapon() if equipment else null
+	var radius: float = weapon.projectile_aoe_radius if weapon else 72.0
+	if radius <= 0.0:
+		radius = 72.0
+	var enemies: Array[Node2D] = []
+	for node in get_tree().get_nodes_in_group(&"enemies"):
+		if is_instance_valid(node) and node is Node2D and _is_alive(node) \
+				and body.global_position.distance_to(node.global_position) \
+					<= perception_range:
+			enemies.append(node)
+	var best: Node2D = null
+	var best_count := -1
+	var best_dist := INF
+	for enemy in enemies:
+		var count := 0
+		for other in enemies:
+			if enemy.global_position.distance_to(other.global_position) \
+					<= radius:
+				count += 1
+		var dist := body.global_position.distance_to(enemy.global_position)
+		if count > best_count or (count == best_count and dist < best_dist):
+			best = enemy
+			best_count = count
+			best_dist = dist
+	return best
+
+## Mira do Mage: centro do agrupamento ao redor do alvo, adiantado
+## pela velocidade dele durante o voo do projétil (precisão do cast
+## longo: cast completo também é dano cheio, via aiming_time_limit).
+func _mage_aim_pos() -> Vector2:
+	var weapon := equipment.get_selected_weapon() if equipment else null
+	var radius: float = weapon.projectile_aoe_radius if weapon else 72.0
+	var center := target_enemy.global_position
+	var count := 1
+	for node in get_tree().get_nodes_in_group(&"enemies"):
+		if node == target_enemy or not is_instance_valid(node) \
+				or not (node is Node2D) or not _is_alive(node):
+			continue
+		if target_enemy.global_position.distance_to(node.global_position) \
+				<= radius:
+			center += node.global_position
+			count += 1
+	center /= float(count)
+	if target_enemy is CharacterBody2D:
+		# Projétil do Mage: 6.5px/frame de física ~= 390px/s.
+		var travel := body.global_position.distance_to(center) / 390.0
+		center += (target_enemy as CharacterBody2D).velocity * travel
+	return center
 
 func _try_attack(ranged: bool) -> void:
 	if _attack_timer > 0.0:
@@ -627,6 +844,8 @@ func get_aim_pos() -> Vector2:
 			and _is_alive(target_ally):
 		return target_ally.global_position
 	if target_enemy != null and _is_alive(target_enemy):
+		if is_mage:
+			return _mage_aim_pos()
 		return target_enemy.global_position
 	return _aim_pos
 

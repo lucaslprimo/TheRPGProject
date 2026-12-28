@@ -64,7 +64,7 @@ func _ensure_trail() -> void:
 	if fx_texture and not _trail_created and owner:
 		_trail_created = true
 		# Deferred: no _ready o pai ainda está montando os filhos.
-		owner.add_child.call_deferred(_make_particles(false))
+		owner.add_child.call_deferred(make_fx_particles(false, fx_texture, fx_color, fx_frames, healing))
 
 func _physics_process(delta: float) -> void:
 	_ensure_trail()
@@ -78,9 +78,13 @@ func _physics_process(delta: float) -> void:
 
 ## Partículas do FX: trilha contínua atrás do projétil ou explosão
 ## única no impacto (cura sobe, dano espalha).
-func _make_particles(burst: bool) -> GPUParticles2D:
+## Partículas de magia/cura (trilha ou explosão), acima dos sprites.
+## Estática para a cura instantânea do Healer (sem projétil) reusar o
+## mesmo efeito no alvo.
+static func make_fx_particles(burst: bool, texture: Texture2D,
+		color: Color, frames: int, healing_fx: bool) -> GPUParticles2D:
 	var particles := GPUParticles2D.new()
-	particles.texture = fx_texture
+	particles.texture = texture
 	particles.amount = 28 if burst else 16
 	particles.lifetime = 0.7 if burst else 0.45
 	particles.one_shot = burst
@@ -95,21 +99,21 @@ func _make_particles(burst: bool) -> GPUParticles2D:
 	var material := ParticleProcessMaterial.new()
 	material.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
 	material.emission_sphere_radius = 4.0
-	material.direction = Vector3(0, -1, 0) if healing else Vector3(0, 0, 0)
+	material.direction = Vector3(0, -1, 0) if healing_fx else Vector3(0, 0, 0)
 	material.spread = 180.0
 	material.initial_velocity_min = 18.0 if burst else 2.0
 	material.initial_velocity_max = 55.0 if burst else 10.0
-	material.gravity = Vector3(0, -45, 0) if healing else Vector3.ZERO
+	material.gravity = Vector3(0, -45, 0) if healing_fx else Vector3.ZERO
 	material.damping_min = 30.0
 	material.damping_max = 60.0
 	material.scale_min = 0.7
 	material.scale_max = 1.3
-	material.color = fx_color
+	material.color = color
 	particles.process_material = material
-	if fx_frames > 1:
+	if frames > 1:
 		var canvas_material := CanvasItemMaterial.new()
 		canvas_material.particles_animation = true
-		canvas_material.particles_anim_h_frames = fx_frames
+		canvas_material.particles_anim_h_frames = frames
 		canvas_material.particles_anim_v_frames = 1
 		particles.material = canvas_material
 	return particles
@@ -118,23 +122,32 @@ func _make_particles(burst: bool) -> GPUParticles2D:
 ## aliado curado pisca verde, quem tomou dano pisca na cor do
 ## projétil (violeta do mago, verde do cajado em inimigo).
 func _spawn_impact_fx(target: Node2D = null) -> void:
-	if target != null and fx_texture:
+	var pos: Vector2 = target.global_position if target != null \
+		else owner.global_position
+	spawn_impact_fx(get_tree().root, target, pos,
+		fx_texture, fx_color, fx_frames, healing)
+
+## Explosão + flash no alvo, sem projétil: a cura instantânea do
+## Healer chama isto direto na posição do aliado/inimigo.
+static func spawn_impact_fx(root_node: Node, target: Node2D,
+		pos: Vector2, texture: Texture2D, color: Color, frames: int,
+		healing_fx: bool) -> void:
+	if target != null and texture:
 		var skin := target.get_node_or_null("Skin") as Sprite2D
 		if skin:
 			# Cor do FX bem saturada/brilhante para o flash ler no sprite.
 			var flash := Color(
-				0.35 + fx_color.r * 1.8,
-				0.35 + fx_color.g * 1.8,
-				0.35 + fx_color.b * 1.8)
+				0.35 + color.r * 1.8,
+				0.35 + color.g * 1.8,
+				0.35 + color.b * 1.8)
 			Utils.flash_color(skin, flash)
-	if not fx_texture or owner == null:
+	if not texture or root_node == null:
 		return
-	var burst := _make_particles(true)
-	burst.global_position = target.global_position \
-		if target != null else owner.global_position
-	get_tree().root.add_child(burst)
+	var burst := make_fx_particles(true, texture, color, frames, healing_fx)
+	burst.global_position = pos
+	root_node.add_child(burst)
 	burst.emitting = true
-	get_tree().create_timer(1.2).timeout.connect(burst.queue_free)
+	root_node.get_tree().create_timer(1.2).timeout.connect(burst.queue_free)
 
 func _on_timer_timeout() -> void:
 	if owner:

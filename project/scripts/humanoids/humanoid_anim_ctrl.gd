@@ -26,6 +26,26 @@ func reset():
 	ranged_weapon_animator.stop()
 	animator.stop()
 
+## Pose de casting (Healer/Mage parados castando, 28/12/2026):
+## frame 23 do spritesheet (bonequinho olhando para cima, de frente
+## para o player), indicado pelo Lucas. Enquanto ativa, play_anim
+## segura esse frame e pausa a animação direcional; ao desligar, a
+## próxima chamada de play_anim retoma idle/walk/aim normalmente.
+const CASTING_FRAME := 23
+var casting_pose: bool = false
+
+func set_casting_pose(active: bool) -> void:
+	casting_pose = active
+	if active:
+		_apply_casting_pose()
+
+func _apply_casting_pose() -> void:
+	if animator and animator.is_playing():
+		animator.pause()
+	if skin_sprite:
+		skin_sprite.flip_h = false
+		skin_sprite.frame = CASTING_FRAME
+
 ## Última direção para onde o sprite olhou; parado, mantém em vez de
 ## voltar para "_down" a cada frame.
 var _last_facing: Vector2 = Vector2.DOWN
@@ -35,6 +55,9 @@ var _last_facing: Vector2 = Vector2.DOWN
 ## do controlador — fugindo para um lado, o corpo anda para esse lado,
 ## mesmo com a mira apontada para o outro.
 func play_anim(_name: StringName, direction: Vector2 = Vector2.ZERO):
+	if casting_pose:
+		_apply_casting_pose()
+		return
 	if direction == Vector2.ZERO:
 		direction = input_hanlder.get_movement_vector()
 	if direction.length_squared() > 0.01:

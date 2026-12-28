@@ -251,9 +251,14 @@ func _spawn_member(class_id: int, existing: CharacterBody2D = null) -> Dictionar
 
 	# Sem coleta: collector desligado, a IA também não mira itens.
 	(body.get_node("CollectorComponent") as Area2D).monitoring = false
-	# Cajado/varinha: mira mais curta = projétil perto do valor cheio.
-	if class_id in [SkinManager.SkinHumanoid.HEALER,
-			SkinManager.SkinHumanoid.MAGE]:
+	# Mage: aiming_time_limit = tempo de cast, então cast completo
+	# solta o projétil com dano cheio e precisão máxima (cast
+	# interrompido não solta nada). Healer não usa projétil na IA
+	# (cura instantânea); o limite curto fica para o modo manual.
+	if class_id == SkinManager.SkinHumanoid.MAGE:
+		(body.get_node("ShootingComponent") as ShootingComponent) \
+			.aiming_time_limit = float(def.get("cast_time", 1.6))
+	elif class_id == SkinManager.SkinHumanoid.HEALER:
 		(body.get_node("ShootingComponent") as ShootingComponent) \
 			.aiming_time_limit = 0.65
 
@@ -398,6 +403,9 @@ func _start_expedition() -> void:
 	_known_enemies.clear()
 	_wave_rng.seed = _dungeon_seed * 7919 + 13
 	_ending = false
+	for member in members:
+		if not member["rescued"]:
+			(member["brain"] as HeroBrain).set_active(true)
 	_lab_panel.visible = false
 	if _gameover_panel:
 		_gameover_panel.visible = false
@@ -926,8 +934,9 @@ func _update_hud() -> void:
 	_update_team_rows()
 	if brain == null:
 		return
-	_hud_decision.text = "Mente de %s: %s" % [
+	_hud_decision.text = "Mente de %s: %s%s" % [
 		members[selected_index]["label"] if selected_index < members.size() else "?",
-		HeroBrain.ACTION_LABELS.get(brain.current_action, brain.current_action)]
+		HeroBrain.ACTION_LABELS.get(brain.current_action, brain.current_action),
+		" (castando)" if brain.is_casting else ""]
 	_hud_status.text = "Onda %d   Inimigos: %d   Abates: %d   %ds" % [
 		_wave, _alive_enemy_count(), _kills, int(_expedition_time)]

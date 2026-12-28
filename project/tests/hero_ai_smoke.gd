@@ -462,6 +462,9 @@ func _init() -> void:
 	state.forced_seed = 424242
 	state.team_classes = [SkinManager.SkinHumanoid.ARCHER] as Array[int]
 	loop = scene.instantiate()
+	# Procedural nao e mais o padrao (arena e): liga explicitamente.
+	# 1 = PROCEDURAL (sem citar a classe: autoload nao compila no harness)
+	loop.set("scenario_mode", 1)
 	root.add_child(loop)
 	await process_frame
 	await process_frame
@@ -569,6 +572,136 @@ func _init() -> void:
 		await physics_frame
 	check(loop._in_expedition and loop.members.size() == 3,
 		"expedicao com time montado no laboratorio roda")
+
+	# 12) Arena padrao + coesao + cantos de parede + FX novos.
+	# 12a) Selecao de tile de canto por mascara de vizinhos.
+	var DG := DungeonGenerator
+	check(DG.wall_tile_for_mask(DG.MASK_S | DG.MASK_E) == Vector2i(0, 0)
+		and DG.wall_tile_for_mask(DG.MASK_S | DG.MASK_W) == Vector2i(5, 0)
+		and DG.wall_tile_for_mask(DG.MASK_N | DG.MASK_E) == Vector2i(0, 4)
+		and DG.wall_tile_for_mask(DG.MASK_N | DG.MASK_W) == Vector2i(5, 4),
+		"cantos convexos da moldura corretos")
+	check(DG.wall_tile_for_mask(DG.MASK_S | DG.MASK_SE) == Vector2i(5, 0)
+		and DG.wall_tile_for_mask(DG.MASK_S | DG.MASK_SW) == Vector2i(0, 0)
+		and DG.wall_tile_for_mask(DG.MASK_N | DG.MASK_NE) == Vector2i(5, 4)
+		and DG.wall_tile_for_mask(DG.MASK_E | DG.MASK_SE) == Vector2i(0, 4),
+		"cantos concavos (degrau) fecham a moldura")
+	check(DG.wall_tile_for_mask(DG.MASK_SE) == Vector2i(0, 0)
+		and DG.wall_tile_for_mask(DG.MASK_SW) == Vector2i(5, 0)
+		and DG.wall_tile_for_mask(DG.MASK_NE) == Vector2i(0, 4)
+		and DG.wall_tile_for_mask(DG.MASK_NW) == Vector2i(5, 4)
+		and DG.wall_tile_for_mask(0) == DG.VOID_TILE,
+		"celula so-diagonal vira canto, vazio longe do chao")
+	check(DG.wall_tile_for_mask(DG.MASK_S, 2) == Vector2i(3, 0)
+		and DG.wall_tile_for_mask(DG.MASK_E, 1) == Vector2i(0, 2),
+		"parede reta varia textura sem virar canto")
+
+	# 12b) Arena: sala unica, perimetro com cantos, spawn nas bordas.
+	var arena := DungeonGenerator.new()
+	arena.generate_arena(123)
+	check(arena.is_arena and arena.rooms.size() == 1
+		and arena.is_fully_connected(),
+		"arena e uma sala unica conexa")
+	var arena_floor := TileMapLayer.new()
+	var arena_walls := TileMapLayer.new()
+	arena_floor.tile_set = tileset
+	arena_walls.tile_set = tileset
+	root.add_child(arena_floor)
+	root.add_child(arena_walls)
+	arena.paint(arena_floor, arena_walls)
+	var aoff := -arena.map_size / 2
+	var room: Rect2i = arena.rooms[0]
+	var corners_ok := arena_walls.get_cell_atlas_coords(
+			room.position + Vector2i(-1, -1) + aoff) == Vector2i(0, 0) \
+		and arena_walls.get_cell_atlas_coords(
+			Vector2i(room.position.x + room.size.x, room.position.y - 1)
+			+ aoff) == Vector2i(5, 0) \
+		and arena_walls.get_cell_atlas_coords(
+			Vector2i(room.position.x - 1, room.position.y + room.size.y)
+			+ aoff) == Vector2i(0, 4) \
+		and arena_walls.get_cell_atlas_coords(
+			room.position + room.size + aoff) == Vector2i(5, 4)
+	var perimeter_data := arena_walls.get_cell_tile_data(
+		room.position + Vector2i(-1, -1) + aoff)
+	check(corners_ok and perimeter_data != null
+		and perimeter_data.get_collision_polygons_count(0) > 0,
+		"arena: cantos do perimetro corretos e com colisao")
+	arena_floor.queue_free()
+	arena_walls.queue_free()
+	var edge_ok := not arena.enemy_spawn_cells.is_empty()
+	for cell in arena.enemy_spawn_cells:
+		if arena.cell_to_world(cell).distance_to(
+				arena.team_spawn_world()) < 300.0:
+			edge_ok = false
+	check(edge_ok, "arena: inimigos spawnam nas bordas longe do time")
+
+	# 12c) Expedicao padrao e arena e o time mantem coesao sem
+	# inimigos (formacao ao redor do lider/home, sem vagar).
+	check(loop.get("scenario_mode") == 0 # 0 = ARENA
+		and loop._generator.is_arena and loop._generator.rooms.size() == 1,
+		"expedicao padrao roda na arena de sala unica")
+	for enemy in get_nodes_in_group(&"enemies"):
+		(enemy.get_node("HealthComponent") as HealthComponent) \
+			.apply_damage(999)
+	loop._wave_pause_left = 999.0 # sem proxima onda durante o teste
+	for i in 240: # ~4s sem inimigos
+		await physics_frame
+	var max_pair := 0.0
+	var max_home := 0.0
+	for a in loop.members:
+		max_home = maxf(max_home, (a["body"] as Node2D).global_position
+			.distance_to(loop._spawn_origin))
+		for b in loop.members:
+			max_pair = maxf(max_pair, (a["body"] as Node2D).global_position
+				.distance_to((b["body"] as Node2D).global_position))
+	print("coesao sem inimigos: max_pair=%.0f max_home=%.0f" % [max_pair, max_home])
+	check(max_pair < 220.0 and max_home < 280.0,
+		"time mantem coesao/formacao sem inimigos na arena")
+	var leader_count := 0
+	for m in loop.members:
+		if (m["brain"] as HeroBrain).is_leader:
+			leader_count += 1
+	check(leader_count == 1, "exatamente um lider designado no time")
+
+	# 12d) FX novos: healer verde (Spirit + Spark), mage magico.
+	var rod_fx := AdventurerClass.weapon(SkinManager.SkinHumanoid.HEALER)
+	var wand_fx := AdventurerClass.weapon(SkinManager.SkinHumanoid.MAGE)
+	check(rod_fx.projectile_fx_texture != null
+		and rod_fx.projectile_fx_texture.resource_path
+			== "res://project/assets/Particle/Spark.png"
+		and rod_fx.projectile_fx_color.g > rod_fx.projectile_fx_color.r,
+		"healer: FX de particula Spark verde configurado na arma")
+	check(wand_fx.projectile_fx_texture != null
+		and wand_fx.projectile_fx_color.b > wand_fx.projectile_fx_color.g,
+		"mage: FX de particula violeta configurado na arma")
+	var heal_bolt = rod_fx.projectile_scene.instantiate()
+	var heal_sprite := heal_bolt.get_node("Sprite2D") as Sprite2D
+	check(heal_sprite.texture != null
+		and heal_sprite.texture.resource_path
+			== "res://project/assets/Magic/Spirit/SpriteSheet.png"
+		and heal_sprite.hframes == 5 and heal_sprite.modulate.g > 0.9,
+		"healer: projetil Spirit animado verde")
+	var heal_cp := heal_bolt.get_node("ProjectileComponent") as ProjectileComponent
+	heal_cp.fx_texture = rod_fx.projectile_fx_texture
+	heal_cp.fx_color = rod_fx.projectile_fx_color
+	heal_cp.fx_frames = rod_fx.projectile_fx_frames
+	root.add_child(heal_bolt)
+	await process_frame
+	var has_trail := false
+	for child in heal_bolt.get_children():
+		if child is GPUParticles2D:
+			has_trail = true
+	check(has_trail, "healer: projetil emite trilha de particulas")
+	heal_bolt.queue_free()
+	var mage_bolt = wand_fx.projectile_scene.instantiate()
+	var mage_sprite := mage_bolt.get_node("Sprite2D") as Sprite2D
+	check(mage_sprite.texture != null
+		and mage_sprite.texture.resource_path
+			== "res://project/assets/Magic/Spirit/SpriteSheetBlue.png"
+		and mage_sprite.hframes == 5,
+		"mage: projetil Spirit azul animado")
+	mage_bolt.queue_free()
+	await process_frame
 
 	print("FALHAS: ", failures.size())
 	quit(1 if failures.size() > 0 else 0)

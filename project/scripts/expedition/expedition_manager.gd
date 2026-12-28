@@ -38,7 +38,6 @@ const ENEMY_WEAPONS := {
 # O theme_1.tres do template referencia uma fonte que não veio no pacote,
 # então usamos só a textura nine-patch do painel dele.
 const PANEL_TEXTURE_PATH := "res://template/theme/theme_1/nine_path_panel.png"
-const HEART_PATH := "res://template/content/ui/heart.png"
 
 const WEIGHT_LABELS := {
 	"aggression": "Agressividade",
@@ -110,8 +109,8 @@ var _hud_panel: PanelContainer
 var _hud_team_box: VBoxContainer
 var _hud_rows: Array[Dictionary] = []
 var _hud_decision: Label
-var _hud_scores: Label
 var _hud_status: Label
+var _debug_box: VBoxContainer
 var _sliders: Dictionary = {}
 var _banner: Label
 var _banner_left: float = 0.0
@@ -701,44 +700,52 @@ func _build_ui() -> void:
 		get_tree().change_scene_to_file(DUNGEON_SCENE))
 	lab_box.add_child(manual)
 
-	_hud_panel = _make_panel(layer, Vector2(16, 16), Vector2(368, 580))
+	# HUD enxuto e meio transparente (playtest 28/12/2026: a tela
+	# de debug ocupava grande parte da tela). Padrao: so time,
+	# membro focado/decisao e status curto; scores e sliders de
+	# ajuste fino ficam recolhidos atras do botao Debug.
+	_hud_panel = _make_panel(layer, Vector2(12, 12), Vector2(300, 0))
+	_hud_panel.modulate = Color(1, 1, 1, 0.82)
 	var hud_box := VBoxContainer.new()
-	hud_box.add_theme_constant_override("separation", 5)
+	hud_box.add_theme_constant_override("separation", 4)
 	_hud_panel.add_child(hud_box)
-	var title_row := HBoxContainer.new()
-	hud_box.add_child(title_row)
-	if ResourceLoader.exists(HEART_PATH):
-		var heart := TextureRect.new()
-		heart.texture = load(HEART_PATH)
-		heart.custom_minimum_size = Vector2(24, 24)
-		heart.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		title_row.add_child(heart)
-	_make_label(title_row, "Time do mago (clique p/ focar)", 19)
+	_make_label(hud_box, "Time do mago (clique p/ focar)", 16)
 	_hud_team_box = VBoxContainer.new()
-	_hud_team_box.add_theme_constant_override("separation", 3)
+	_hud_team_box.add_theme_constant_override("separation", 2)
 	hud_box.add_child(_hud_team_box)
-	_hud_decision = _make_label(hud_box, "Decisão: -", 17)
-	_hud_scores = _make_label(hud_box, "", 14)
-	_hud_status = _make_label(hud_box, "", 14)
-	_make_label(hud_box,
-		"Câmera: arraste com botão direito/meio p/ soltar; clique num membro p/ seguir de novo.", 12)
-	_make_label(hud_box, "Ajuste fino do membro focado (debug):", 13)
+	_hud_decision = _make_label(hud_box, "Decisão: -", 15)
+	_hud_status = _make_label(hud_box, "", 13)
+	var debug_toggle := Button.new()
+	debug_toggle.text = "Debug ▸"
+	debug_toggle.toggle_mode = true
+	debug_toggle.toggled.connect(func(open: bool) -> void:
+		_debug_box.visible = open
+		debug_toggle.text = "Debug ▾" if open else "Debug ▸")
+	hud_box.add_child(debug_toggle)
+	_debug_box = VBoxContainer.new()
+	_debug_box.add_theme_constant_override("separation", 3)
+	_debug_box.visible = false
+	hud_box.add_child(_debug_box)
+	_make_label(_debug_box,
+		"Câmera: arraste c/ botão direito/meio; clique num membro p/ seguir.", 11)
+	_make_label(_debug_box, "Ajuste fino do membro focado:", 12)
 	for key in WEIGHT_LABELS:
-		_make_weight_slider(hud_box, key)
+		_make_weight_slider(_debug_box, key)
 	var buttons := HBoxContainer.new()
 	hud_box.add_child(buttons)
 	var recall := Button.new()
-	recall.text = "Teleportar o time de volta"
+	recall.text = "Recolher o time"
+	recall.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	recall.pressed.connect(func() -> void: _end_expedition("recolhido"))
 	buttons.add_child(recall)
 	var speed := Button.new()
-	speed.text = "Velocidade: %dx" % int(ExpeditionState.game_speed)
+	speed.text = "%dx" % int(ExpeditionState.game_speed)
 	speed.pressed.connect(func() -> void:
 		var speeds := [1.0, 2.0, 4.0]
 		var idx := speeds.find(ExpeditionState.game_speed)
 		ExpeditionState.game_speed = speeds[(idx + 1) % speeds.size()]
 		Engine.time_scale = ExpeditionState.game_speed
-		speed.text = "Velocidade: %dx" % int(ExpeditionState.game_speed))
+		speed.text = "%dx" % int(ExpeditionState.game_speed))
 	buttons.add_child(speed)
 
 	_banner = Label.new()
@@ -803,7 +810,7 @@ func _rebuild_team_rows() -> void:
 		button.pressed.connect(func() -> void: _focus_member(i))
 		_hud_team_box.add_child(button)
 		var bar := ProgressBar.new()
-		bar.custom_minimum_size = Vector2(0, 12)
+		bar.custom_minimum_size = Vector2(0, 8)
 		bar.max_value = (member["health"] as HealthComponent).max_hp
 		bar.show_percentage = false
 		_hud_team_box.add_child(bar)
@@ -917,13 +924,5 @@ func _update_hud() -> void:
 	_hud_decision.text = "Mente de %s: %s" % [
 		members[selected_index]["label"] if selected_index < members.size() else "?",
 		HeroBrain.ACTION_LABELS.get(brain.current_action, brain.current_action)]
-	var lines: Array[String] = []
-	for action in HeroBrain.ACTION_LABELS:
-		var score: float = brain.current_scores.get(action, 0.0)
-		var bar := "#".repeat(clampi(int(score * 10.0), 0, 20))
-		lines.append("%s %.2f %s" % [HeroBrain.ACTION_LABELS[action], score, bar])
-	_hud_scores.text = "\n".join(lines)
-	_hud_status.text = "Expedição %d   %ds   Onda %d   Inimigos: %d\nAbates: %d   Resgatados: %d/%d   Seed: %d" % [
-		ExpeditionState.expedition_number, int(_expedition_time), _wave,
-		_alive_enemy_count(), _kills,
-		_rescued_count, members.size(), _dungeon_seed]
+	_hud_status.text = "Onda %d   Inimigos: %d   Abates: %d   %ds" % [
+		_wave, _alive_enemy_count(), _kills, int(_expedition_time)]

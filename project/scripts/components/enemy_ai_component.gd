@@ -38,21 +38,30 @@ var last_decision: AIDecision = AIDecision.IDLE
 var target: Node2D
 var body: Node2D
 
-var timer: Timer
+## Cadência de ataque: um ataque por vez, com tempo de mira no ranged.
+## Antes, `attack` era emitido a cada frame em ATTACK e o timer de
+## release era reiniciado a cada frame — ele nunca expirava enquanto o
+## arqueiro mirava, então a flecha nunca saía (bug do playtest de
+## 28/12/2026). Mesmo padrão do HeroBrain: emite uma vez, agenda o
+## release uma vez, só ataca de novo depois do ciclo.
+@export var melee_attack_interval: float = 0.9
+@export var ranged_aim_time_min: float = 0.5
+@export var ranged_aim_time_max: float = 1.2
+var _attack_cooldown: float = 0.0
+var _release_timer: float = -1.0
 
 func _ready() -> void:
 	awareness_range.area_entered.connect(_something_in_area)
 	body = owner as Node2D
 	if forced_target != null:
 		target = forced_target
-	
-	timer = Timer.new()
-	add_child(timer)
-	
-	timer.timeout.connect(_time_to_release_attack)
-	
-func _time_to_release_attack():
-	attack_release.emit()
+
+func _process(delta: float) -> void:
+	_attack_cooldown -= delta
+	if _release_timer >= 0.0:
+		_release_timer -= delta
+		if _release_timer < 0.0:
+			attack_release.emit()
 
 func _something_in_area(_body: Area2D):
 	if _body.get_parent().is_in_group(&"players"):
@@ -98,18 +107,36 @@ func process():
 		last_direction = Vector2.ZERO
 		last_decision = AIDecision.IDLE
 	
-	if last_decision == AIDecision.ATTACK:
+	if last_decision == AIDecision.ATTACK and _attack_cooldown <= 0.0:
 		attack.emit()
 		if attack_type == WeaponData.RangeType.RANGED:
-			timer.wait_time = randf_range(0, 2)
-			timer.one_shot = true
-			timer.start()
-			
+			var aim_time := randf_range(
+				ranged_aim_time_min, ranged_aim_time_max)
+			_release_timer = aim_time
+			_attack_cooldown = aim_time + 0.6
+		else:
+			_attack_cooldown = melee_attack_interval
+
 func _has_line_of_sight() -> bool:
 	if body == null or target == null or not body.is_inside_tree():
 		return true
 	var query := PhysicsRayQueryParameters2D.create(
 		body.global_position, target.global_position, 1) # layer "Wall"
+	# O corpo do player está na layer 1 (padrão do HumanoidBase, sem
+	# override no Player.tscn), então sem excluir os dois corpos o
+	# raio sempre acertava o próprio alvo e a visão vinha sempre
+	# bloqueada — inimigo nunca decidia ATTACK (bug do playtest de
+	# 28/12/2026: arqueiro não atirava, melee não batia).
+	var exclude: Array[RID] = []
+	if body is CollisionObject2D:
+		exclude.append((body as CollisionObject2D).get_rid())
+	if target is CollisionObject2D:
+		exclude.append((target as CollisionObject2D).get_rid())
+	# No modo manual o alvo é a Hurtbox; o corpo dela também sai do raio.
+	var target_parent := target.get_parent()
+	if target_parent is CollisionObject2D:
+		exclude.append((target_parent as CollisionObject2D).get_rid())
+	query.exclude = exclude
 	return body.get_world_2d().direct_space_state \
 		.intersect_ray(query).is_empty()
 

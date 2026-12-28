@@ -14,6 +14,12 @@ extends InputHandler
 ##   skill_use  -> desviar usando a skill de mobilidade (dash)
 ## A ação de maior pontuação vence. `current_action` e `current_scores`
 ## ficam expostos para o HUD mostrar o "pensamento" ao vivo.
+##
+## A decisão escolhe a direção desejada; uma camada de steering local
+## (só do controlador IA, o modo manual não muda) refina essa direção a
+## cada physics frame: fuga em zigue-zague para não ser alvo fácil de
+## quem atira e desvio/deslize ao longo de paredes para não ficar preso
+## empurrando parede nem encurralado em cantos. Não é pathfinding.
 
 const ACTION_HUNT := "hunt"
 const ACTION_RETREAT := "retreat"
@@ -42,6 +48,24 @@ const ACTION_LABELS := {
 @export var dodge_cooldown: float = 1.4
 @export var explore_bounds: float = 520.0
 
+## Fuga menos previsível (alvo fácil para quem atira): componente lateral
+## senoidal somada à direção de afastamento durante recuar/recuperar.
+## amplitude = força lateral relativa ao afastamento (0 = linha reta);
+## frequency = ciclos de zigue-zague por segundo.
+@export var flee_zigzag_amplitude: float = 0.65
+@export var flee_zigzag_frequency: float = 1.1
+
+## Consciência de parede (steering local, sem pathfinding): raycasts à
+## frente e nas diagonais detectam parede perto e a direção resultante
+## desliza ao longo dela em vez de empurrá-la e ficar encurralado.
+@export var wall_probe_distance: float = 44.0
+@export var wall_whisker_angle_degrees: float = 35.0
+@export var wall_avoid_strength: float = 1.6
+@export var wall_slide_strength: float = 1.2
+@export_flags_2d_physics var wall_collision_mask: int = 1 # layer "Wall"
+## Suavização da direção final (maior = responde mais rápido, sem tremida).
+@export var steer_smoothing: float = 10.0
+
 ## Pesos de treinamento, ajustáveis pelo mago (0.0 a 2.0).
 var weights: Dictionary = {
 	"aggression": 1.0,
@@ -60,6 +84,16 @@ var target_enemy: Node2D
 var target_item: Node2D
 
 var _move_vector: Vector2 = Vector2.ZERO
+## Direção "crua" que a decisão pediu; o steering (zigue-zague de fuga +
+## desvio de parede) transforma nela a cada physics frame.
+var _desired_move: Vector2 = Vector2.ZERO
+var _fleeing: bool = false
+var _flee_time: float = 0.0
+var _flee_phase: float = 0.0
+## Lado preferido do deslize ao longo da parede; persiste durante o contato
+## para não oscilar de um lado para o outro (histerese).
+var _slide_sign: float = 1.0
+var _was_wall_contact: bool = false
 var _aim_pos: Vector2 = Vector2.ZERO
 var _decision_timer: float = 0.0
 var _attack_timer: float = 0.0
@@ -82,6 +116,8 @@ func set_active(value: bool) -> void:
 	_active = value
 	if not value:
 		_move_vector = Vector2.ZERO
+		_desired_move = Vector2.ZERO
+		_fleeing = false
 
 func _process(delta: float) -> void:
 	if not _active or body == null:
@@ -102,6 +138,116 @@ func _process(delta: float) -> void:
 	if _decision_timer <= 0.0:
 		_decision_timer = decision_interval
 		_decide()
+
+## Steering contínuo da direção de movimento (zigue-zague de fuga + desvio
+## de parede), suavizado para não tremer. Roda no physics frame porque usa
+## raycasts no espaço físico.
+func _physics_process(delta: float) -> void:
+	if not _active or body == null:
+		return
+	if _fleeing:
+		_flee_time += delta
+	var target := _compute_steered_direction()
+	if target == Vector2.ZERO:
+		_move_vector = _move_vector.lerp(Vector2.ZERO, 1.0 - exp(-steer_smoothing * 2.0 * delta))
+		if _move_vector.length() < 0.05:
+			_move_vector = Vector2.ZERO
+		return
+	if _move_vector == Vector2.ZERO:
+		_move_vector = target
+	else:
+		_move_vector = _move_vector.lerp(target, 1.0 - exp(-steer_smoothing * delta)).normalized()
+
+## Direção de fuga com zigue-zague (pura/testável): mantém o afastamento
+## geral (dot com `away` sempre positivo) e soma uma componente lateral
+## senoidal, então ele não corre em linha reta virando alvo fácil.
+static func flee_direction(away: Vector2, elapsed: float, amplitude: float,
+		frequency: float, phase: float) -> Vector2:
+	if away == Vector2.ZERO:
+		return Vector2.ZERO
+	var base := away.normalized()
+	var lateral := base.orthogonal() * sin(phase + elapsed * frequency * TAU) * amplitude
+	return (base + lateral).normalized()
+
+func _compute_steered_direction() -> Vector2:
+	if _desired_move == Vector2.ZERO:
+		return Vector2.ZERO
+	var dir := _desired_move.normalized()
+	if _fleeing:
+		dir = flee_direction(dir, _flee_time, flee_zigzag_amplitude,
+			flee_zigzag_frequency, _flee_phase)
+	return _apply_wall_avoidance(dir)
+
+## Desvia de parede perto: empurra para longe da parede (normal) e desliza
+## ao longo dela (tangencial), escolhendo o lado com mais espaço livre.
+## Sem parede no alcance dos probes, devolve a direção intacta.
+func _apply_wall_avoidance(dir: Vector2) -> Vector2:
+	var whisker := deg_to_rad(wall_whisker_angle_degrees)
+	var avoidance := Vector2.ZERO
+	var strongest_normal := Vector2.ZERO
+	var strongest_closeness := 0.0
+	for angle in [0.0, whisker, -whisker]:
+		var probe_dir := dir.rotated(angle)
+		var hit := _raycast_wall(probe_dir, wall_probe_distance)
+		if hit.is_empty():
+			continue
+		var dist: float = body.global_position.distance_to(hit.position)
+		var closeness := clampf(1.0 - dist / wall_probe_distance, 0.0, 1.0)
+		avoidance += hit.normal * closeness
+		if closeness > strongest_closeness:
+			strongest_closeness = closeness
+			strongest_normal = hit.normal
+	# Já encostado na parede (slide collision do último move_and_slide):
+	# conta como contato máximo, mesmo se o raycast sair de dentro dela.
+	for i in body.get_slide_collision_count():
+		var normal := body.get_slide_collision(i).get_normal()
+		if normal.dot(dir) < 0.0:
+			avoidance += normal
+			if strongest_closeness < 1.0:
+				strongest_closeness = 1.0
+				strongest_normal = normal
+	if strongest_normal == Vector2.ZERO:
+		_was_wall_contact = false
+		return dir
+
+	var tangent := strongest_normal.orthogonal()
+	_slide_sign = _choose_slide_sign(tangent, dir)
+	_was_wall_contact = true
+	var steered := dir + avoidance * wall_avoid_strength \
+		+ tangent * _slide_sign * wall_slide_strength * strongest_closeness
+	if steered.length() < 0.01 or steered.normalized().dot(dir) < -0.2:
+		# Canto fechado: a soma apontaria de volta para o perigo. Sai de
+		# lado, para o lado tangencial com mais espaço livre.
+		steered = tangent * _slide_sign
+	return steered.normalized()
+
+## Lado do deslize: o que tem mais parede livre à frente; empate mantém o
+## lado atual (histerese) e a componente lateral da fuga desempata.
+func _choose_slide_sign(tangent: Vector2, dir: Vector2) -> float:
+	var clear_plus := _clearance(tangent)
+	var clear_minus := _clearance(-tangent)
+	if absf(clear_plus - clear_minus) > 8.0:
+		return 1.0 if clear_plus > clear_minus else -1.0
+	if _was_wall_contact:
+		return _slide_sign # já deslizando: não troca de lado no meio
+	var alignment := tangent.dot(dir)
+	if absf(alignment) > 0.25:
+		return 1.0 if alignment > 0.0 else -1.0
+	return _slide_sign
+
+func _clearance(dir: Vector2) -> float:
+	var hit := _raycast_wall(dir, wall_probe_distance)
+	if hit.is_empty():
+		return wall_probe_distance
+	return body.global_position.distance_to(hit.position)
+
+func _raycast_wall(dir: Vector2, length: float) -> Dictionary:
+	var from := body.global_position
+	var query := PhysicsRayQueryParameters2D.create(
+		from, from + dir * length, wall_collision_mask, [body.get_rid()])
+	query.collide_with_areas = false
+	query.collide_with_bodies = true
+	return body.get_world_2d().direct_space_state.intersect_ray(query)
 
 ## Pontuação pura (testável sem cena): contexto + pesos -> scores por ação.
 static func compute_scores(ctx: Dictionary, w: Dictionary) -> Dictionary:
@@ -198,46 +344,53 @@ func _decide() -> void:
 	_execute(action, weapon, enemy_dist, item_dist)
 
 func _execute(action: String, weapon: WeaponData, enemy_dist: float, item_dist: float) -> void:
+	# Fuga (recuar/recuperar) ganha zigue-zague no steering; fase aleatória
+	# a cada fuga nova para o padrão não ser sempre o mesmo.
+	var fleeing_now := action in [ACTION_RETREAT, ACTION_RECOVER]
+	if fleeing_now and not _fleeing:
+		_flee_time = 0.0
+		_flee_phase = randf() * TAU
+	_fleeing = fleeing_now
 	match action:
 		ACTION_HUNT:
 			if target_enemy == null:
-				_move_vector = Vector2.ZERO
+				_desired_move = Vector2.ZERO
 				return
 			_aim_pos = target_enemy.global_position
 			var to_enemy := target_enemy.global_position - body.global_position
 			var ranged := weapon != null and weapon.range_type == WeaponData.RangeType.RANGED
 			var range_limit := ranged_attack_range if ranged else melee_attack_range
 			if enemy_dist > range_limit:
-				_move_vector = to_enemy.normalized()
+				_desired_move = to_enemy.normalized()
 			elif ranged and enemy_dist < ranged_preferred_distance * 0.6:
-				_move_vector = -to_enemy.normalized()
+				_desired_move = -to_enemy.normalized()
 			else:
-				_move_vector = Vector2.ZERO
+				_desired_move = Vector2.ZERO
 				_try_attack(ranged)
 		ACTION_RETREAT, ACTION_RECOVER:
 			if target_enemy:
 				_aim_pos = target_enemy.global_position
-				_move_vector = (body.global_position - target_enemy.global_position).normalized()
+				_desired_move = (body.global_position - target_enemy.global_position).normalized()
 			else:
-				_move_vector = Vector2.ZERO
+				_desired_move = Vector2.ZERO
 		ACTION_DODGE:
 			if target_enemy:
 				var away := (body.global_position - target_enemy.global_position).normalized()
 				# A skill usa get_target_dir() como direção: mira para longe
 				# do inimigo para o dash ser de fuga, não de avanço.
 				_aim_pos = body.global_position + away * 100.0
-				_move_vector = away
+				_desired_move = away
 				_dodge_timer = dodge_cooldown
 				skill.emit("dash")
 		ACTION_COLLECT:
 			if target_item == null:
-				_move_vector = Vector2.ZERO
+				_desired_move = Vector2.ZERO
 				return
 			_aim_pos = target_item.global_position
 			if item_dist > 18.0:
-				_move_vector = (target_item.global_position - body.global_position).normalized()
+				_desired_move = (target_item.global_position - body.global_position).normalized()
 			else:
-				_move_vector = Vector2.ZERO
+				_desired_move = Vector2.ZERO
 				interact.emit()
 		_:
 			if _explore_timer <= 0.0 or body.global_position.distance_to(_explore_point) < 24.0:
@@ -246,7 +399,7 @@ func _execute(action: String, weapon: WeaponData, enemy_dist: float, item_dist: 
 					randf_range(-explore_bounds, explore_bounds),
 					randf_range(-explore_bounds, explore_bounds))
 			_aim_pos = _explore_point
-			_move_vector = (_explore_point - body.global_position).normalized()
+			_desired_move = (_explore_point - body.global_position).normalized()
 
 func _try_attack(ranged: bool) -> void:
 	if _attack_timer > 0.0:
@@ -301,3 +454,5 @@ func get_target_dir() -> Vector2:
 
 func reset_movement() -> void:
 	_move_vector = Vector2.ZERO
+	_desired_move = Vector2.ZERO
+	_fleeing = false

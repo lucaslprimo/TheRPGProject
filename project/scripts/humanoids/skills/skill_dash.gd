@@ -19,7 +19,7 @@ func use():
 	if can_use:
 		
 		super.use()
-		anim_ctrl.play_anim("attack")
+		anim_ctrl.play_anim("attack", direction)
 		trail_particles.emitting = true
 		audio_player.pitch_scale = randf_range(1, 1.2)
 		audio_player.play()

@@ -16,7 +16,7 @@ func enter():
 	_aim_attack()
 
 func _aim_attack():
-	state_machine.animator.play_anim(&"attack")
+	state_machine.animator.play_anim(&"attack", state_machine.input_handler.get_aim_dir())
 	state_machine.animator.play_ranged_attack_anim(&"aim", true)
 	is_aiming = true
 	atkcp.aim()
@@ -29,8 +29,8 @@ func _start_fire_anim():
 func process(_delta: float):
 	state_machine.input_handler.process()
 	if is_aiming:
-		state_machine.animator.play_anim(&"aim")
-		weapon_node.look_at(state_machine.input_handler.get_target_pos())
+		state_machine.animator.play_anim(&"aim", state_machine.input_handler.get_aim_dir())
+		weapon_node.look_at(state_machine.input_handler.get_aim_pos())
 	
 	
 func check_input_vector():
@@ -44,7 +44,7 @@ func _fire_attack():
 	
 	if atkcp.aiming_time > 0.2:
 		var tween = create_tween()
-		tween.tween_property(owner, "position", owner.global_position + (state_machine.input_handler.get_target_dir() * dash_speed * -1), dash_duration)
+		tween.tween_property(owner, "position", owner.global_position + (state_machine.input_handler.get_aim_dir() * dash_speed * -1), dash_duration)
 	
 	atkcp.fire(weapon_node.transform.x.normalized())
 	is_aiming = false

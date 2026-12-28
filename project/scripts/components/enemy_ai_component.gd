@@ -77,13 +77,13 @@ func get_movement_vector() -> Vector2:
 		return last_direction
 	else: return Vector2.ZERO
 	
-func get_target_pos() -> Vector2:
+func get_aim_pos() -> Vector2:
 	if target:
 		return target.global_position
 	
 	return Vector2.ZERO
 	
-func get_target_dir() -> Vector2:
+func get_aim_dir() -> Vector2:
 	if target:
 		return (target.global_position - owner.global_position).normalized()
 	

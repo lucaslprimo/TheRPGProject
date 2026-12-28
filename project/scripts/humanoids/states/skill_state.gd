@@ -6,10 +6,13 @@ extends State
 var current_skill: String
 
 func enter():
-	var direction = state_machine.input_handler.get_target_dir()
+	# Skill tem direção própria no contrato: no manual segue a mira
+	# (mouse); na IA, o dash de desvio aponta para a fuga sem virar a mira.
+	var direction = state_machine.input_handler.get_skill_dir()
 	skillManager.skill_finished.connect(_on_anim_finished)
 	skillManager.selected_weapon = equipmentCtrl.get_selected_weapon()
-	skillManager.use_skill(current_skill, direction)
+	skillManager.use_skill(current_skill, direction,
+		state_machine.input_handler.get_aim_pos())
 	
 func process(_delta: float):
 	pass

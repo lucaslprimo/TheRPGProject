@@ -26,8 +26,20 @@ func reset():
 	ranged_weapon_animator.stop()
 	animator.stop()
 
-func play_anim(_name: StringName):
-	var anim_name = _name + get_sprite_suffix_by_direction(input_hanlder.get_target_dir())
+## Última direção para onde o sprite olhou; parado, mantém em vez de
+## voltar para "_down" a cada frame.
+var _last_facing: Vector2 = Vector2.DOWN
+
+## direction explícita = animação de ataque/mira/skill olha para ela.
+## Sem direção, a animação (andar/parado/machucado) segue o movimento
+## do controlador — fugindo para um lado, o corpo anda para esse lado,
+## mesmo com a mira apontada para o outro.
+func play_anim(_name: StringName, direction: Vector2 = Vector2.ZERO):
+	if direction == Vector2.ZERO:
+		direction = input_hanlder.get_movement_vector()
+	if direction.length_squared() > 0.01:
+		_last_facing = direction.normalized()
+	var anim_name = _name + get_sprite_suffix_by_direction(_last_facing)
 
 	if animator.has_animation(_name):
 		animator.play(_name)

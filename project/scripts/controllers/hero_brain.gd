@@ -376,7 +376,7 @@ func _execute(action: String, weapon: WeaponData, enemy_dist: float, item_dist: 
 		ACTION_DODGE:
 			if target_enemy:
 				var away := (body.global_position - target_enemy.global_position).normalized()
-				# A skill usa get_target_dir() como direção: mira para longe
+				# A skill usa get_aim_dir() como direção: mira para longe
 				# do inimigo para o dash ser de fuga, não de avanço.
 				_aim_pos = body.global_position + away * 100.0
 				_desired_move = away
@@ -443,10 +443,10 @@ func process() -> void:
 func get_movement_vector() -> Vector2:
 	return _move_vector if _active else Vector2.ZERO
 
-func get_target_pos() -> Vector2:
+func get_aim_pos() -> Vector2:
 	return _aim_pos
 
-func get_target_dir() -> Vector2:
+func get_aim_dir() -> Vector2:
 	if body == null:
 		return Vector2.ZERO
 	var dir := _aim_pos - body.global_position

@@ -13,8 +13,8 @@ func check(condition: bool, label: String) -> void:
 
 func _init() -> void:
 	await process_frame
-	# 1) Utility AI pura: contexto + pesos -> decisão.
-	var w := {"aggression": 1.0, "caution": 1.0, "greed": 0.8, "skill_use": 1.0}
+	# 1) Utility AI pura: contexto + postura -> decisão.
+	var w := {"stance": 0.0, "support": 0.0}
 	var scores := HeroBrain.compute_scores(
 		{"hp_ratio": 1.0, "enemy_dist": 30.0, "enemies_near": 1, "item_dist": -1.0}, w)
 	check(HeroBrain.best_action(scores) == HeroBrain.ACTION_HUNT,
@@ -22,25 +22,27 @@ func _init() -> void:
 
 	scores = HeroBrain.compute_scores(
 		{"hp_ratio": 0.2, "enemy_dist": 60.0, "enemies_near": 1, "item_dist": -1.0}, w)
-	check(HeroBrain.best_action(scores) in [HeroBrain.ACTION_RETREAT, HeroBrain.ACTION_DODGE],
-		"vida baixa + inimigo perto = recuar/desviar")
+	check(HeroBrain.best_action(scores) == HeroBrain.ACTION_RETREAT,
+		"vida baixa + inimigo perto = recuar (dash desligado na IA)")
+	check(scores[HeroBrain.ACTION_DODGE] == 0.0
+		and scores[HeroBrain.ACTION_COLLECT] == 0.0,
+		"postura: dash e coleta nunca pontuam")
 
 	scores = HeroBrain.compute_scores(
 		{"hp_ratio": 0.45, "enemy_dist": -1.0, "enemies_near": 0, "item_dist": -1.0}, w)
 	check(HeroBrain.best_action(scores) == HeroBrain.ACTION_RECOVER,
 		"machucado e sem inimigo perto = recuperar vida")
 
-	scores = HeroBrain.compute_scores(
-		{"hp_ratio": 1.0, "enemy_dist": -1.0, "enemies_near": 0,
-		 "item_dist": 80.0, "unarmed": true}, w)
-	check(HeroBrain.best_action(scores) == HeroBrain.ACTION_COLLECT,
-		"desarmado + item perto = coletar")
-
-	var coward := {"aggression": 0.1, "caution": 2.0, "greed": 0.0, "skill_use": 0.0}
+	var coward := {"stance": -1.0, "support": 0.0}
 	scores = HeroBrain.compute_scores(
 		{"hp_ratio": 0.55, "enemy_dist": 50.0, "enemies_near": 1, "item_dist": -1.0}, coward)
 	check(HeroBrain.best_action(scores) == HeroBrain.ACTION_RETREAT,
-		"pesos de cautela alta mudam a decisao (treinamento funciona)")
+		"postura cautelosa recua onde a neutra lutaria")
+	var brave := {"stance": 1.0, "support": 0.0}
+	scores = HeroBrain.compute_scores(
+		{"hp_ratio": 0.55, "enemy_dist": 50.0, "enemies_near": 1, "item_dist": -1.0}, brave)
+	check(HeroBrain.best_action(scores) == HeroBrain.ACTION_HUNT,
+		"postura agressiva continua lutando com o mesmo HP")
 
 	# 2) HealthComponent: regen fora de combate + piso de resgate.
 	var health := HealthComponent.new()
@@ -107,6 +109,9 @@ func _init() -> void:
 	enemies = get_nodes_in_group(&"enemies")
 	if not enemies.is_empty():
 		var victim: Node2D = enemies[0]
+		for other in enemies:
+			if other != victim:
+				other.global_position = loop.hero.global_position + Vector2(900, 900)
 		victim.global_position = loop.hero.global_position + Vector2(30, 0)
 		for i in 20:
 			await physics_frame
@@ -262,11 +267,13 @@ func _init() -> void:
 		"IA fugindo: mira continua no inimigo (sem tiro para tras)")
 	check(shots[0] == 1,
 		"IA fugindo com arco: atira de cobertura no inimigo")
+	var skill_emissions := [0]
+	brain2.skill.connect(func(_n): skill_emissions[0] += 1)
 	brain2._execute(HeroBrain.ACTION_DODGE, bow, 100.0, -1.0)
-	check(brain2.get_skill_dir().x < -0.9,
-		"IA desvio: dash afasta do inimigo")
+	check(brain2._desired_move.x < -0.9 and skill_emissions[0] == 0,
+		"IA desvio: recua a pe, sem emitir dash (desativado)")
 	check(brain2.get_aim_dir().x > 0.9,
-		"IA desvio: mira nao vira para tras por causa do dash")
+		"IA desvio: mira nao vira para tras")
 	brain2_body.queue_free()
 	foe.queue_free()
 	await physics_frame
@@ -333,7 +340,7 @@ func _init() -> void:
 	check(not healer_brain.can_collect, "aventureiro nao coleta arma do cenario")
 	var collect_scores := HeroBrain.compute_scores(
 		{"hp_ratio": 1.0, "enemy_dist": -1.0, "item_dist": 10.0,
-		 "unarmed": true, "collect_allowed": false}, healer_brain.weights)
+		 "unarmed": true, "collect_allowed": false}, healer_brain.posture)
 	check(collect_scores[HeroBrain.ACTION_COLLECT] == 0.0,
 		"score de coleta zerado para aventureiro equipado")
 
@@ -492,9 +499,16 @@ func _init() -> void:
 	await physics_frame
 	await physics_frame
 	var guards := get_nodes_in_group(&"enemies")
-	check(loop._floor == 1 and guards.size() == 6
-		and loop._alive_enemy_count() == 6,
-		"dungeon: andar 1 com guardioes distribuidos (n=%d)" % guards.size())
+	check(loop._floor == 1 and guards.size() == 13
+		and loop._alive_enemy_count() == 13,
+		"dungeon: andar 1 com 12 guardioes + boss (n=%d)" % guards.size())
+	check(loop._boss_node != null and loop._boss_type in ["melee", "ranged"]
+		and loop._boss_name in loop.BOSS_CATALOG
+		and (loop._boss_node.get_node("HealthComponent")
+			as HealthComponent).max_hp == loop.boss_hp(1)
+		and loop._boss_node.get_node_or_null("BossSprite") != null,
+		"dungeon: boss %s (%s) com asset real e HP do andar"
+		% [loop._boss_name, loop._boss_type])
 	var guard_rooms := {}
 	var guards_hunting := 0
 	for enemy in guards:
@@ -507,8 +521,9 @@ func _init() -> void:
 		"dungeon: guardioes em varias salas, sem cacar de longe (salas=%d)"
 		% guard_rooms.size())
 	check(loop._relic_node != null and loop._relic_room != loop._generator.team_room
-		and loop._objective_text() == "Encontre a relíquia",
-		"dungeon: reliquia fora da sala de entrada, objetivo no HUD")
+		and loop._objective_text().begins_with("Derrote o boss"),
+		"dungeon: reliquia guardada pelo boss, objetivo no HUD (%s)"
+		% loop._objective_text())
 	# Relíquia na sala mais distante (BFS) da entrada.
 	var bfs: Dictionary = loop._generator.bfs_distances(loop._generator.team_spawn_cell)
 	var relic_center: Vector2i = loop._generator.rooms[loop._relic_room].position \
@@ -527,30 +542,30 @@ func _init() -> void:
 	state.forced_seed = 0
 	state.game_mode = 0 # volta para a arena nas secoes seguintes
 
-	# 11) Regressao do playtest de 28/12/2026: membro adicionado pelo
-	# laboratorio (+ Warrior, + Healer) nascia com skin Hunter e
-	# desarmado, porque era configurado depois de entrar na arvore.
+	# 11) Time fixo de 4 no laboratorio (28/12/2026): sem montar
+	# composicao, sem duplicados, postura configuravel por personagem.
+	# (Regressao antiga: membro do laboratorio nascia Hunter/desarmado;
+	# agora os 4 nascem com skin/arma da classe desde o _ready.)
 	loop.queue_free()
 	await process_frame
 	paused = false
-	var solo: Array[int] = [SkinManager.SkinHumanoid.ARCHER]
-	state.team_classes = solo
+	state.team_classes = [SkinManager.SkinHumanoid.ARCHER] as Array[int]
 	loop = scene.instantiate()
 	root.add_child(loop)
 	await process_frame
 	await process_frame
-	loop._add_to_team(SkinManager.SkinHumanoid.WARRIOR)
-	loop._add_to_team(SkinManager.SkinHumanoid.HEALER)
-	await process_frame
 	var lab_expected := [
-		["Archer", "res://project/assets/Characters/Hunter/SpriteSheet.png",
-			"Regular Bow"],
 		["Warrior", "res://project/assets/Characters/Knight/SpriteSheet.png",
 			"Normal Sword"],
+		["Archer", "res://project/assets/Characters/Hunter/SpriteSheet.png",
+			"Regular Bow"],
 		["Healer", "res://project/assets/Characters/CamouflageGreen/SpriteSheet.png",
-			"Healing Rod"]]
-	var lab_ok: bool = loop.members.size() == 3
-	for i in mini(3, loop.members.size()):
+			"Healing Rod"],
+		["Mage", "res://project/assets/Characters/Master/SpriteSheet.png",
+			"Mage Wand"]]
+	var lab_ok: bool = loop.members.size() == 4 \
+		and state.team_classes.size() == 4
+	for i in mini(4, loop.members.size()):
 		var m: Dictionary = loop.members[i]
 		var skin_sprite := m["body"].get_node("Skin") as Sprite2D
 		var equip := m["body"].get_node("EquipmentCtrl") as EquipmentController
@@ -569,21 +584,32 @@ func _init() -> void:
 		if ranged_sprite.texture == null \
 				or ranged_sprite.texture != equip.get_selected_weapon().sprite:
 			lab_ok = false
-	check(lab_ok, "laboratorio: +Warrior/+Healer nascem com skin e arma da classe")
-	# Controlador do membro novo tambem vale desde o _ready: skills
-	# ouvem o cerebro, nao o teclado.
-	var new_warrior: Dictionary = loop.members[1]
-	var skill_mgr = new_warrior["body"].get_node("SkillManager")
+	check(lab_ok, "laboratorio: time fixo W/A/H/M com skin e arma da classe")
+	var lab_sliders := 0
+	var lab_plusminus := 0
+	for node in loop._lab_panel.find_children("*", "HSlider", true, false):
+		lab_sliders += 1
+	for node in loop._lab_panel.find_children("*", "Button", true, false):
+		if (node as Button).text in ["+", "-"]:
+			lab_plusminus += 1
+	check(lab_sliders == 8 and lab_plusminus == 0,
+		"laboratorio: 2 sliders de postura por personagem, sem +/- (sliders=%d)"
+		% lab_sliders)
+	var warrior_brain := loop.members[0]["brain"] as HeroBrain
+	check(warrior_brain.stance > 0.0 and warrior_brain.support_axis < 0.0
+		and (loop.members[2]["brain"] as HeroBrain).support_axis > 0.5,
+		"posturas padrao: warrior agressivo/front, healer suporte")
+	var skill_mgr = loop.members[0]["body"].get_node("SkillManager")
 	var skills_ok := true
 	for skill in skill_mgr.skills_sword.values():
-		if skill.input_handler != new_warrior["brain"]:
+		if skill.input_handler != warrior_brain:
 			skills_ok = false
-	check(skills_ok, "laboratorio: skills do membro novo ouvem o HeroBrain")
+	check(skills_ok, "laboratorio: skills ouvem o HeroBrain desde o _ready")
 	loop._start_expedition()
 	for i in 60:
 		await physics_frame
-	check(loop._in_expedition and loop.members.size() == 3,
-		"expedicao com time montado no laboratorio roda")
+	check(loop._in_expedition and loop.members.size() == 4,
+		"expedicao com time fixo roda")
 
 	# 12) Arena padrao + coesao + cantos de parede + FX novos.
 	# 12a) Selecao de tile de canto por mascara de vizinhos.
@@ -1373,8 +1399,9 @@ func _init() -> void:
 	check(not is_instance_valid(wave_corpse),
 		"limpeza de fim de wave remove os corpos restantes")
 
-	# 16) Dungeon Exploração: loop completo relíquia -> portal ->
-	# próximo andar, com simulação curta de exploração.
+	# 16) Dungeon Exploração: matar o boss encerra o andar direto
+	# (sem coletar relíquia nem voltar a portal), com escolha de
+	# seguir para o próximo andar ou voltar ao laboratório.
 	loop.queue_free()
 	await process_frame
 	paused = false
@@ -1383,9 +1410,6 @@ func _init() -> void:
 			child.queue_free()
 	state.forced_seed = 42
 	state.game_mode = 1
-	state.team_classes = [SkinManager.SkinHumanoid.WARRIOR,
-		SkinManager.SkinHumanoid.ARCHER,
-		SkinManager.SkinHumanoid.HEALER] as Array[int]
 	loop = scene.instantiate()
 	root.add_child(loop)
 	await process_frame
@@ -1400,42 +1424,141 @@ func _init() -> void:
 		and leader_body.global_position.distance_to(dungeon_spawn) > 120.0,
 		"dungeon: time explora e sai da sala de entrada (dist=%.0f)"
 		% leader_body.global_position.distance_to(dungeon_spawn))
-	# Coleta: teleporta o líder para a relíquia (a coleta em si é
-	# por proximidade, como no jogo).
-	if loop._relic_node != null:
+	# Relíquia não é etapa jogável: encostar nela com o boss vivo
+	# não coleta nada nem abre portal.
+	if not loop._boss_defeated and loop._relic_node != null:
 		leader_body.global_position = loop._relic_node.global_position
 		for i in 10:
 			await process_frame
-	check(loop._relic_collected and loop._portal_node != null
-		and loop._objective_text() == "Volte ao portal",
-		"dungeon: coletar a reliquia abre o portal e muda o objetivo")
-	check(loop._portal_node != null and loop._portal_node.global_position \
-			.distance_to(dungeon_spawn) < 40.0,
-		"dungeon: portal abre na sala de entrada")
+		check(not loop._relic_collected,
+			"dungeon: reliquia trancada enquanto o boss vive")
+	# Mata o boss: andar completo, tela de escolha abre.
 	var seed_floor1: int = loop._dungeon_seed
-	if loop._portal_node != null:
-		leader_body.global_position = loop._portal_node.global_position
-		for i in 10:
-			await process_frame
-			await physics_frame
+	var boss_health := loop._boss_node.get_node("HealthComponent") \
+		as HealthComponent
+	boss_health.apply_damage(99999)
+	for i in 120: # moedas voam + fade da tela
+		await process_frame
+	check(loop._boss_defeated and loop._relic_collected
+		and loop._floors_completed == 1
+		and loop._objective_text() == "Andar completo!"
+		and loop._floor_panel.visible and paused,
+		"dungeon: matar o boss encerra o andar e abre a escolha")
+	check(loop._coins_run > 0,
+		"dungeon: boss dropa moedas coletadas (run=%d)" % loop._coins_run)
+	# Seguir para o próximo andar.
+	loop._advance_floor()
+	await physics_frame
+	await physics_frame
 	check(loop._floor == 2 and loop._floors_completed == 1
 		and loop._dungeon_seed != seed_floor1
 		and loop._generator.is_fully_connected()
-		and loop._alive_enemy_count() == loop.dungeon_enemy_count(2, 3)
-		and loop._relic_node != null and not loop._relic_collected,
-		"dungeon: portal avanca o andar (nova seed, guardioes e reliquia)")
-	loop._end_expedition("recolhido")
+		and loop._alive_enemy_count()
+			== loop.dungeon_enemy_count(2, 4) + 1
+		and loop._boss_node != null and not loop._boss_defeated
+		and loop._boss_name in loop.BOSS_CATALOG
+		and (loop._boss_node.get_node("HealthComponent")
+			as HealthComponent).max_hp == loop.boss_hp(2),
+		"dungeon: seguir gera andar 2 com boss novo mais forte (%s)"
+		% loop._boss_name)
+	# Mata o boss do andar 2 e escolhe voltar ao laboratório.
+	(loop._boss_node.get_node("HealthComponent") as HealthComponent) \
+		.apply_damage(99999)
+	for i in 120:
+		await process_frame
+	check(loop._floor_panel.visible and loop._floors_completed == 2,
+		"dungeon: boss do andar 2 tambem encerra o andar")
+	loop._floor_panel.visible = false
+	paused = false
+	loop._end_expedition("boss")
 	for i in 10:
 		await process_frame
 	check(state.last_result.get("mode", "") == "dungeon"
-		and int(state.last_result.get("floors_completed", 0)) == 1,
-		"dungeon: relatorio mostra andares completados")
+		and int(state.last_result.get("floors_completed", 0)) == 2
+		and int(state.last_result.get("coins_run", 0)) > 0,
+		"dungeon: relatorio com andares e moedas da run")
 	loop._return_to_lab()
 	await process_frame
-	check(state.team_classes.size() == 3 and state.game_mode == 1,
-		"dungeon: volta ao laboratorio com mesmo time e modo")
+	check(state.team_classes.size() == 4 and state.game_mode == 1,
+		"dungeon: volta ao laboratorio com time fixo e modo")
 	state.forced_seed = 0
 	state.game_mode = 0
+
+	# 17) Postura em jogo (suporte protege, front não), moedas por
+	# ímã e IA sem dash numa simulação de arena.
+	loop.queue_free()
+	await process_frame
+	paused = false
+	Engine.time_scale = 1.0
+	state.forced_seed = 42
+	loop = scene.instantiate()
+	root.add_child(loop)
+	await process_frame
+	await process_frame
+	loop._start_expedition()
+	await physics_frame
+	var p_warrior: Dictionary = loop.members[0]
+	var p_archer: Dictionary = loop.members[1]
+	var p_warrior_brain := p_warrior["brain"] as HeroBrain
+	var p_warrior_body := p_warrior["body"] as Node2D
+	var p_archer_body := p_archer["body"] as Node2D
+	# Cena controlada longe das waves: archer ferido com inimigo
+	# colado; outro inimigo colado no warrior.
+	p_warrior_body.global_position = Vector2(3000, 3000)
+	p_archer_body.global_position = Vector2(3400, 3000)
+	(loop.members[2]["body"] as Node2D).global_position = Vector2(3000, 3400)
+	(loop.members[3]["body"] as Node2D).global_position = Vector2(3400, 3400)
+	(p_archer["health"] as HealthComponent).current_hp = 80 # 44% do HP
+	var threat_enemy = (load("res://project/scenes/Enemy.tscn")
+		as PackedScene).instantiate()
+	threat_enemy.global_position = p_archer_body.global_position + Vector2(50, 0)
+	root.add_child(threat_enemy)
+	var own_enemy = (load("res://project/scenes/Enemy.tscn")
+		as PackedScene).instantiate()
+	own_enemy.global_position = p_warrior_body.global_position + Vector2(50, 0)
+	root.add_child(own_enemy)
+	await process_frame
+	p_warrior_brain.support_axis = 1.0
+	p_warrior_brain._decide()
+	check(p_warrior_brain.target_enemy == threat_enemy,
+		"postura suporte: warrior troca para o inimigo que ataca o aliado")
+	p_warrior_brain.support_axis = -1.0
+	p_warrior_brain._decide()
+	check(p_warrior_brain.target_enemy == own_enemy,
+		"postura front: warrior fica no proprio alvo")
+	p_warrior_brain.posture = state.get_posture(
+		SkinManager.SkinHumanoid.WARRIOR)
+	threat_enemy.queue_free()
+	own_enemy.queue_free()
+	(p_archer["health"] as HealthComponent).current_hp = \
+		(p_archer["health"] as HealthComponent).max_hp
+	await process_frame
+	# Moedas: drop perto do time é absorvido pelo ímã e soma.
+	var coins_total_before: int = state.coins_total
+	var coins_run_before: int = loop._coins_run
+	loop._drop_coin(p_warrior_body.global_position + Vector2(90, 0), 7)
+	for i in 90:
+		await process_frame
+	# >= porque inimigos da wave podem dropar/coletar junto no caminho.
+	check(loop._coins_run >= coins_run_before + 7
+		and state.coins_total - coins_total_before
+			== loop._coins_run - coins_run_before,
+		"moedas: ima absorve e soma na run e no total (%d)"
+		% loop._coins_run)
+	# Sem dash: 5s de arena com inimigos, nenhuma skill emitida.
+	var dash_emissions := [0]
+	for member in loop.members:
+		(member["brain"] as HeroBrain).skill.connect(
+			func(_n): dash_emissions[0] += 1)
+	for member in loop.members:
+		(member["body"] as Node2D).global_position = \
+			loop._generator.team_spawn_world()
+	for i in 300:
+		await physics_frame
+	check(dash_emissions[0] == 0,
+		"IA nao usa dash em simulacao de arena (emissoes=%d)"
+		% dash_emissions[0])
+	state.forced_seed = 0
 
 	print("FALHAS: ", failures.size())
 	quit(1 if failures.size() > 0 else 0)

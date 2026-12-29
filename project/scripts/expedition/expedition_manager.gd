@@ -204,7 +204,7 @@ func _is_dungeon_mode() -> bool:
 var _lab_panel: PanelContainer
 var _lab_result: Label
 var _lab_team_label: Label
-var var _hud_panel: PanelContainer
+var _hud_panel: PanelContainer
 var _hud_team_box: VBoxContainer
 var _hud_rows: Array[Dictionary] = []
 var _hud_decision: Label
@@ -517,30 +517,6 @@ func _start_expedition() -> void:
 	_lab_panel.visible = false
 	if _gameover_panel:
 		_gameover_panel.visible = false
-
-	# Andar completo (boss morto): seguir ou voltar ao laboratório.
-	_floor_panel = _make_panel(layer, Vector2(340, 150), Vector2(600, 420))
-	var floor_box := VBoxContainer.new()
-	floor_box.add_theme_constant_override("separation", 10)
-	_floor_panel.add_child(floor_box)
-	_make_label(floor_box, "Andar completo!", 34)
-	_floor_result = _make_label(floor_box, "", 18)
-	_floor_result.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_floor_result.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	var next_floor := Button.new()
-	next_floor.text = "Seguir para o próximo andar"
-	next_floor.custom_minimum_size = Vector2(0, 52)
-	next_floor.pressed.connect(_advance_floor)
-	floor_box.add_child(next_floor)
-	var back_lab := Button.new()
-	back_lab.text = "Voltar ao laboratório"
-	back_lab.custom_minimum_size = Vector2(0, 52)
-	back_lab.pressed.connect(func() -> void:
-		_floor_panel.visible = false
-		get_tree().paused = false
-		_end_expedition("boss"))
-	floor_box.add_child(back_lab)
-	_floor_panel.visible = false
 	_hud_panel.visible = true
 	_rebuild_team_rows()
 	Engine.time_scale = ExpeditionState.game_speed
@@ -629,30 +605,6 @@ func _return_to_lab() -> void:
 	else:
 		# Sem cena atual (smoke test headless): só troca os painéis.
 		_gameover_panel.visible = false
-
-	# Andar completo (boss morto): seguir ou voltar ao laboratório.
-	_floor_panel = _make_panel(layer, Vector2(340, 150), Vector2(600, 420))
-	var floor_box := VBoxContainer.new()
-	floor_box.add_theme_constant_override("separation", 10)
-	_floor_panel.add_child(floor_box)
-	_make_label(floor_box, "Andar completo!", 34)
-	_floor_result = _make_label(floor_box, "", 18)
-	_floor_result.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_floor_result.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	var next_floor := Button.new()
-	next_floor.text = "Seguir para o próximo andar"
-	next_floor.custom_minimum_size = Vector2(0, 52)
-	next_floor.pressed.connect(_advance_floor)
-	floor_box.add_child(next_floor)
-	var back_lab := Button.new()
-	back_lab.text = "Voltar ao laboratório"
-	back_lab.custom_minimum_size = Vector2(0, 52)
-	back_lab.pressed.connect(func() -> void:
-		_floor_panel.visible = false
-		get_tree().paused = false
-		_end_expedition("boss"))
-	floor_box.add_child(back_lab)
-	_floor_panel.visible = false
 		_show_lab()
 
 func _reason_text(reason: String) -> String:
@@ -1326,7 +1278,9 @@ func _build_ui() -> void:
 	_hud_team_box.add_theme_constant_override("separation", 2)
 	hud_box.add_child(_hud_team_box)
 	_hud_decision = _make_label(hud_box, "Decisão: -", 15)
+	_hud_decision.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_hud_status = _make_label(hud_box, "", 13)
+	_hud_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	var debug_toggle := Button.new()
 	debug_toggle.text = "Debug ▸"
 	debug_toggle.toggle_mode = true
@@ -1338,8 +1292,9 @@ func _build_ui() -> void:
 	_debug_box.add_theme_constant_override("separation", 3)
 	_debug_box.visible = false
 	hud_box.add_child(_debug_box)
-	_make_label(_debug_box,
+	var camera_hint := _make_label(_debug_box,
 		"Câmera: arraste c/ botão direito/meio; clique num membro p/ seguir.", 11)
+	camera_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_make_label(_debug_box, "Postura do membro focado:", 12)
 	for key in POSTURE_AXES:
 		var ends: Array = POSTURE_AXES[key]
@@ -1442,18 +1397,18 @@ func _make_posture_slider(parent: Node, left_label: String,
 	row.add_theme_constant_override("separation", 6)
 	parent.add_child(row)
 	var left := _make_label(row, left_label, 12)
-	left.custom_minimum_size = Vector2(86, 0)
+	left.custom_minimum_size = Vector2(72, 0)
 	left.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	var slider := HSlider.new()
 	slider.min_value = -1.0
 	slider.max_value = 1.0
 	slider.step = 0.05
 	slider.value = initial
-	slider.custom_minimum_size = Vector2(130, 0)
+	slider.custom_minimum_size = Vector2(100, 0)
 	slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(slider)
 	var right := _make_label(row, right_label, 12)
-	right.custom_minimum_size = Vector2(86, 0)
+	right.custom_minimum_size = Vector2(72, 0)
 	slider.value_changed.connect(on_change)
 	return slider
 
@@ -1467,6 +1422,7 @@ func _rebuild_team_rows() -> void:
 		var member := members[i]
 		var button := Button.new()
 		button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		button.clip_text = true
 		button.pressed.connect(func() -> void: _focus_member(i))
 		_hud_team_box.add_child(button)
 		var bar := ProgressBar.new()

@@ -84,6 +84,17 @@ const BOSS_TINTS: Array[Color] = [
 @export var boss_ranged_damage_per_floor: int = 5
 @export var boss_scale: float = 1.7
 
+## Moedas (28/12/2026): inimigo morto dropa moedas que são
+## absorvidas por proximidade (ímã), sem ir coletar uma a uma.
+## Contador da run + total acumulado em ExpeditionState.coins_total
+## (loja de personagens/buffs vem depois, estilo Vampire Survivors).
+@export var coin_magnet_radius: float = 130.0
+@export var coin_collect_radius: float = 20.0
+@export var coin_drop_min: int = 1
+@export var coin_drop_max: int = 3
+@export var boss_coin_bonus: int = 25
+@export var boss_coin_bonus_per_floor: int = 5
+
 ## Piso de resgate mínimo; o piso real é max(isto, 10% do HP da classe).
 @export var rescue_floor_hp: int = 15
 @export var hero_regen_delay: float = 4.0
@@ -124,6 +135,9 @@ var _expedition_time: float = 0.0
 var _kills: int = 0
 var _rescued_count: int = 0
 var _known_enemies: Dictionary = {}
+## Moedas da run e moedas no chão voando para o time: {node, value}.
+var _coins_run: int = 0
+var _coins: Array[Dictionary] = []
 
 ## Dungeon procedural desta cena + estado das waves.
 var _generator: DungeonGenerator
@@ -408,6 +422,7 @@ func _process(delta: float) -> void:
 	if _in_expedition:
 		_expedition_time += delta
 		_track_enemies()
+		_update_coins(delta)
 		_clamp_members_to_scenario()
 		if _is_dungeon_mode():
 			_update_dungeon(delta)
@@ -456,6 +471,7 @@ func _start_expedition() -> void:
 	_in_expedition = true
 	_expedition_time = 0.0
 	_kills = 0
+	_coins_run = 0
 	_rescued_count = 0
 	_wave = 0
 	_waves_completed = 0
@@ -519,6 +535,8 @@ func _finish_expedition(reason: String) -> void:
 		"floors_completed": _floors_completed,
 		"floor_reached": _floor,
 		"seed": _dungeon_seed,
+		"coins_run": _coins_run,
+		"coins_total": ExpeditionState.coins_total,
 	}
 	Engine.time_scale = 1.0
 	_show_game_over(reason)
@@ -537,11 +555,12 @@ func _show_game_over(reason: String) -> void:
 		"Ondas completadas: %d (chegou na %d)" % [
 			int(r.get("waves_completed", 0)),
 			int(r.get("wave_reached", 0))]
-	_gameover_result.text = "%s.\n\nTempo: %ds   Abates: %d   Resgatados: %d/%d\n%s   Seed: %d\n%s\nTotal de abates: %d" % [
+	_gameover_result.text = "%s.\n\nTempo: %ds   Abates: %d   Resgatados: %d/%d\n%s   Seed: %d\n%s\nMoedas: +%d (total %d)   Total de abates: %d" % [
 		_reason_text(reason).capitalize(),
 		int(r.get("time", 0.0)), int(r.get("kills", 0)),
 		int(r.get("rescued", 0)), int(r.get("team_size", members.size())),
 		progress, int(r.get("seed", 0)), r.get("team_hp", ""),
+		int(r.get("coins_run", 0)), int(r.get("coins_total", 0)),
 		ExpeditionState.total_kills]
 	_gameover_panel.visible = true
 	get_tree().paused = true
@@ -591,10 +610,66 @@ func _track_enemies() -> void:
 		_known_enemies[enemy] = true
 		var health := enemy.get_node_or_null("HealthComponent") as HealthComponent
 		if health and not health.died.is_connected(_on_enemy_died):
-			health.died.connect(_on_enemy_died)
+			health.died.connect(_on_enemy_died.bind(enemy))
 
-func _on_enemy_died() -> void:
+func _on_enemy_died(enemy: Node2D = null) -> void:
 	_kills += 1
+	if enemy != null and is_instance_valid(enemy):
+		var value := _wave_rng.randi_range(coin_drop_min, coin_drop_max)
+		if enemy.is_in_group(&"boss"):
+			value += boss_coin_bonus \
+				+ boss_coin_bonus_per_floor * maxi(0, _floor - 1)
+		_drop_coin(enemy.global_position, value)
+
+## Moeda no chão: gema amarela do pack tingida de dourado, pulsando
+## acima dos corpos. Voa para o membro vivo mais perto dentro do
+## raio do ímã e soma ao encostar.
+func _drop_coin(pos: Vector2, value: int) -> void:
+	var node := Node2D.new()
+	node.name = "Coin"
+	node.z_index = 45
+	node.global_position = pos + Vector2(
+		_wave_rng.randf_range(-14.0, 14.0),
+		_wave_rng.randf_range(-14.0, 14.0))
+	var sprite := Sprite2D.new()
+	sprite.texture = load("res://project/assets/Resource/GemYellow.png")
+	sprite.scale = Vector2(0.9, 0.9)
+	sprite.modulate = Color(1.2, 1.05, 0.45)
+	node.add_child(sprite)
+	_live.add_child(node)
+	_coins.append({"node": node, "value": value})
+
+func _update_coins(delta: float) -> void:
+	for i in range(_coins.size() - 1, -1, -1):
+		var coin := _coins[i]
+		var node := coin["node"] as Node2D
+		if not is_instance_valid(node):
+			_coins.remove_at(i)
+			continue
+		var target := _nearest_alive_member(node.global_position)
+		if target == null:
+			continue
+		var dist := node.global_position.distance_to(target.global_position)
+		if dist <= coin_collect_radius:
+			_coins_run += int(coin["value"])
+			ExpeditionState.coins_total += int(coin["value"])
+			node.queue_free()
+			_coins.remove_at(i)
+		elif dist <= coin_magnet_radius:
+			# Ímã: acelera conforme aproxima, sem precisar ir buscar.
+			var speed := lerpf(420.0, 140.0, dist / coin_magnet_radius)
+			node.global_position = node.global_position.move_toward(
+				target.global_position, speed * delta)
+
+## Coleta instantânea das moedas restantes (descer de andar não
+## faz o jogador perder o que já dropou).
+func _collect_remaining_coins() -> void:
+	for coin in _coins:
+		_coins_run += int(coin["value"])
+		ExpeditionState.coins_total += int(coin["value"])
+		if is_instance_valid(coin["node"]):
+			(coin["node"] as Node).queue_free()
+	_coins.clear()
 
 ## Limpeza de corpos (playtest 28/12/2026): corpo de inimigo já some
 ## sozinho com fade ~6s depois da morte (DiedState); no fim da wave
@@ -966,6 +1041,7 @@ func _advance_floor() -> void:
 	_dungeon_seed = _dungeon_seed * 31 + _floor * 100003
 	ExpeditionState.last_seed = _dungeon_seed
 	_wave_rng.seed = _dungeon_seed * 7919 + 13
+	_collect_remaining_coins()
 	_clear_floor_entities()
 	_generator.generate(_dungeon_seed)
 	_generator.paint(
@@ -1082,7 +1158,8 @@ func _choose_game_mode(mode: int) -> void:
 
 func _refresh_lab_team() -> void:
 	_lab_team_label.text = \
-		"Time fixo: Warrior, Archer, Healer e Mage — ajuste a postura de cada um"
+		"Time fixo: Warrior, Archer, Healer e Mage — ajuste a postura de cada um. Moedas: %d" \
+		% ExpeditionState.coins_total
 
 # --- UI simples (laboratório + painel do time) ---
 
@@ -1363,9 +1440,10 @@ func _update_hud() -> void:
 		HeroBrain.ACTION_LABELS.get(brain.current_action, brain.current_action),
 		" (castando)" if brain.is_casting else ""]
 	if _is_dungeon_mode():
-		_hud_status.text = "Andar %d   %s\nInimigos: %d   Abates: %d   %ds" % [
+		_hud_status.text = "Andar %d   %s\nInimigos: %d   Abates: %d   Moedas: %d   %ds" % [
 			_floor, _objective_text(), _alive_enemy_count(), _kills,
-			int(_expedition_time)]
+			_coins_run, int(_expedition_time)]
 	else:
-		_hud_status.text = "Onda %d   Inimigos: %d   Abates: %d   %ds" % [
-			_wave, _alive_enemy_count(), _kills, int(_expedition_time)]
+		_hud_status.text = "Onda %d   Inimigos: %d   Abates: %d   Moedas: %d   %ds" % [
+			_wave, _alive_enemy_count(), _kills, _coins_run,
+			int(_expedition_time)]

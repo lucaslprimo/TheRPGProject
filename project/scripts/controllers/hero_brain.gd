@@ -67,6 +67,19 @@ var is_leader: bool = false
 ## Slot de formação relativo ao líder (vem da classe).
 var formation_offset: Vector2 = Vector2.ZERO
 var _visited_explore: Dictionary = {}
+## Modo Dungeon Exploração (28/12/2026): objetivo do andar (relíquia
+## ou portal) e rota de sala em sala até ele, definidos/atualizados
+## pelo ExpeditionManager. Com objetivo, o líder avança rumo a ele em
+## vez de rondar salas; quem ficou longe do líder segue a mesma rota
+## em vez de tentar atravessar parede em linha reta até o slot.
+## Na dungeon a percepção de caça exige linha de visão (ou inimigo
+## bem perto): sem isso o time tentava caçar através da parede.
+var dungeon_mode: bool = false
+var has_objective: bool = false
+var objective_point: Vector2 = Vector2.ZERO
+var objective_route: Array[Vector2] = []
+var _stuck_timer: float = 0.0
+var _stuck_anchor: Vector2 = Vector2.ZERO
 
 ## Fuga menos previsível (alvo fácil para quem atira): componente lateral
 ## senoidal somada à direção de afastamento durante recuar/recuperar.
@@ -551,11 +564,24 @@ func _execute(action: String, weapon: WeaponData, enemy_dist: float, item_dist: 
 func _execute_explore() -> void:
 	var anchor := _team_anchor()
 	if anchor != null:
+		# Longe do líder na dungeon (ficou para trás castando/curando):
+		# segue a rota do objetivo em vez de atravessar parede até o slot.
+		if has_objective and not objective_route.is_empty() \
+				and body.global_position.distance_to(
+					anchor.global_position) > 220.0:
+			_follow_objective_route()
+			return
 		var slot := anchor.global_position + formation_offset
 		_aim_pos = anchor.global_position
 		var to_slot := slot - body.global_position
 		_desired_move = to_slot.normalized() if to_slot.length() > 26.0 \
 			else Vector2.ZERO
+		return
+	if has_objective:
+		# Líder com objetivo do andar: avança pela rota de salas até
+		# a relíquia/portal. Combate continua vencendo quando há
+		# ameaça visível (hunt pontua mais que explore).
+		_follow_objective_route()
 		return
 	if explore_points.is_empty():
 		# Arena: aguardar no lugar (sem voltar para o spawn).
@@ -584,6 +610,34 @@ func _execute_explore() -> void:
 		_explore_point = best
 	_aim_pos = _explore_point
 	_desired_move = (_explore_point - body.global_position).normalized()
+
+## Segue os pontos da rota do objetivo (centros de sala e dobras de
+## corredor), consumindo os já alcançados. Anti-travamento: se em 3s
+## o corpo quase não saiu do lugar tentando avançar, pula o ponto
+## atual (o manager recalcula a rota a cada 1,5s de qualquer forma).
+func _follow_objective_route() -> void:
+	while not objective_route.is_empty() \
+			and body.global_position.distance_to(objective_route[0]) < 30.0:
+		objective_route.pop_front()
+	var goal := objective_route[0] if not objective_route.is_empty() \
+		else objective_point
+	_aim_pos = goal
+	var to_goal := goal - body.global_position
+	_desired_move = to_goal.normalized() if to_goal.length() > 14.0 \
+		else Vector2.ZERO
+	if _desired_move == Vector2.ZERO:
+		_stuck_timer = 0.0
+		_stuck_anchor = body.global_position
+		return
+	_stuck_timer += decision_interval
+	if body.global_position.distance_to(_stuck_anchor) > 24.0:
+		_stuck_anchor = body.global_position
+		_stuck_timer = 0.0
+	elif _stuck_timer >= 3.0:
+		_stuck_timer = 0.0
+		_stuck_anchor = body.global_position
+		if objective_route.size() > 1:
+			objective_route.pop_front()
 
 
 ## --- Cast parado (Healer/Mage) ---
@@ -704,10 +758,10 @@ func _best_cluster_enemy() -> Node2D:
 		radius = 72.0
 	var enemies: Array[Node2D] = []
 	for node in get_tree().get_nodes_in_group(&"enemies"):
-		if is_instance_valid(node) and node is Node2D and _is_alive(node) \
-				and body.global_position.distance_to(node.global_position) \
-					<= perception_range:
-			enemies.append(node)
+		if is_instance_valid(node) and node is Node2D and _is_alive(node):
+			var dist := body.global_position.distance_to(node.global_position)
+			if dist <= perception_range and _can_perceive(node, dist):
+				enemies.append(node)
 	var best: Node2D = null
 	var best_count := -1
 	var best_dist := INF
@@ -823,10 +877,29 @@ func _nearest_in_group(group: StringName, require_alive: bool = false) -> Node2D
 		if require_alive and not _is_alive(node):
 			continue
 		var dist: float = body.global_position.distance_to(node.global_position)
-		if dist < best_dist:
+		if dist < best_dist and _can_perceive(node, dist):
 			best_dist = dist
 			best = node
 	return best
+
+## Na dungeon, inimigo atrás da parede não é alvo de caça (o time
+## avançava em linha reta e ficava empurrando parede); bem perto
+## conta mesmo sem visão, porque ele já está batendo no time.
+## Na arena (sala única) nada muda.
+func _can_perceive(node: Node2D, dist: float) -> bool:
+	if not dungeon_mode or dist < 170.0:
+		return true
+	if dist > 340.0:
+		return false
+	var query := PhysicsRayQueryParameters2D.create(
+		body.global_position, node.global_position, wall_collision_mask)
+	var exclude: Array[RID] = [body.get_rid()]
+	if node is CollisionObject2D:
+		exclude.append((node as CollisionObject2D).get_rid())
+	query.exclude = exclude
+	query.collide_with_areas = false
+	return body.get_world_2d().direct_space_state \
+		.intersect_ray(query).is_empty()
 
 # --- Interface do controlador (mesma que o teclado implementa) ---
 

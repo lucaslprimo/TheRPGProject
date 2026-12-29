@@ -84,6 +84,12 @@ func process():
 				best_dist = dist
 				best = node
 		target = best
+	elif target != null and (not is_instance_valid(target)
+			or not _target_still_valid()):
+		# Alvo resgatado/morto (dungeon: guardião perde o alvo e volta
+		# a guardar a sala em vez de perseguir um corpo/teleportado).
+		target = null
+		route_points = []
 	if target:
 		# Consome pontos da rota já alcançados.
 		while not route_points.is_empty() \
@@ -116,6 +122,17 @@ func process():
 			_attack_cooldown = aim_time + 0.6
 		else:
 			_attack_cooldown = melee_attack_interval
+
+## Alvo ainda é um player vivo na dungeon? (No manual o alvo é a
+## Hurtbox; no modo expedição, o corpo. Resgatado sai dos grupos.)
+func _target_still_valid() -> bool:
+	var node: Node = target
+	if not (node is CharacterBody2D):
+		node = target.get_parent()
+	if node == null or not node.is_in_group(&"players"):
+		return false
+	var health := node.get_node_or_null("HealthComponent") as HealthComponent
+	return health == null or health.alive
 
 func _has_line_of_sight() -> bool:
 	if body == null or target == null or not body.is_inside_tree():

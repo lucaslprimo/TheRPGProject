@@ -462,59 +462,70 @@ func _init() -> void:
 	paused = false
 	state.forced_seed = 424242
 	state.team_classes = [SkinManager.SkinHumanoid.ARCHER] as Array[int]
+	# Dungeon Exploração (sem waves): modo 1 no estado, como o
+	# laboratório grava. Hordas ficaram só na arena.
+	state.game_mode = 1
 	loop = scene.instantiate()
-	# Procedural nao e mais o padrao (arena e): liga explicitamente.
-	# 1 = PROCEDURAL (sem citar a classe: autoload nao compila no harness)
-	loop.set("scenario_mode", 1)
 	root.add_child(loop)
 	await process_frame
 	await process_frame
-	check(loop._dungeon_seed == 424242 and loop._generator.is_fully_connected(),
-		"expedicao usa a seed forcada e mapa conexo")
+	check(loop._is_dungeon_mode() and loop._dungeon_seed == 424242
+		and loop._generator.is_fully_connected(),
+		"dungeon: seed forcada e mapa conexo")
 	check(get_nodes_in_group(&"enemies").is_empty(),
 		"laboratorio sem inimigos (spawner fixo removido neste modo)")
 	check(loop.hero.global_position.distance_to(
 		loop._generator.team_spawn_world()) < 80.0,
-		"time spawna na sala inicial da dungeon procedural")
+		"time spawna na sala inicial da dungeon")
 	check(loop.wave_enemy_count(1, 1) == 4
 		and loop.wave_enemy_count(1, 4) == 10
 		and loop.wave_enemy_count(2, 4) == 12
 		and loop.wave_enemy_count(3, 4) == 14
 		and loop.wave_enemy_count(50, 6) == loop.wave_max_enemies,
-		"waves escalam com time e numero da onda (com teto)")
+		"waves da arena escalam com time e onda (com teto)")
+	check(loop.dungeon_enemy_count(1, 1) == 6
+		and loop.dungeon_enemy_count(1, 4) == 12
+		and loop.dungeon_enemy_count(3, 4) == 16
+		and loop.dungeon_enemy_count(50, 6) == loop.dungeon_max_enemies,
+		"guardioes da dungeon escalam com time e andar (com teto)")
 	loop._start_expedition()
 	await physics_frame
 	await physics_frame
-	check(loop._wave == 1 and loop._alive_enemy_count() == 4,
-		"onda 1 spawna a quantidade esperada p/ time solo")
-	var wave_enemies := get_nodes_in_group(&"enemies")
-	var min_enemy_dist := INF
-	var routed := 0
-	for enemy in wave_enemies:
-		min_enemy_dist = minf(min_enemy_dist,
-			enemy.global_position.distance_to(loop.hero.global_position))
-		var ai := enemy.get_node("EnemyAIComponenent") as EnemyAIComponenent
-		if ai.always_target_player and not ai.route_points.is_empty():
-			routed += 1
-	check(min_enemy_dist > 200.0,
-		"onda spawna longe do time (min %.0fpx)" % min_enemy_dist)
-	check(routed == wave_enemies.size(),
-		"inimigos da onda com rota de sala em sala ate o time")
-	# Limpar a onda -> pausa -> onda seguinte maior.
-	for enemy in wave_enemies:
-		(enemy.get_node("HealthComponent") as HealthComponent) \
-			.apply_damage(999)
-	for i in 10:
-		await process_frame
-	check(loop._waves_completed == 1 and loop._wave_pause_left > 0.0,
-		"onda limpa entra em pausa antes da proxima")
-	loop._wave_pause_left = 0.01
-	for i in 10:
-		await process_frame
-	await physics_frame
-	check(loop._wave == 2 and loop._alive_enemy_count() == 6,
-		"onda 2 vem maior apos a pausa (6 inimigos)")
+	var guards := get_nodes_in_group(&"enemies")
+	check(loop._floor == 1 and guards.size() == 6
+		and loop._alive_enemy_count() == 6,
+		"dungeon: andar 1 com guardioes distribuidos (n=%d)" % guards.size())
+	var guard_rooms := {}
+	var guards_hunting := 0
+	for enemy in guards:
+		guard_rooms[loop._generator.room_at_world(
+			enemy.global_position)] = true
+		if (enemy.get_node("EnemyAIComponenent")
+				as EnemyAIComponenent).always_target_player:
+			guards_hunting += 1
+	check(guard_rooms.size() >= 3 and guards_hunting == 0,
+		"dungeon: guardioes em varias salas, sem cacar de longe (salas=%d)"
+		% guard_rooms.size())
+	check(loop._relic_node != null and loop._relic_room != loop._generator.team_room
+		and loop._objective_text() == "Encontre a relíquia",
+		"dungeon: reliquia fora da sala de entrada, objetivo no HUD")
+	# Relíquia na sala mais distante (BFS) da entrada.
+	var bfs: Dictionary = loop._generator.bfs_distances(loop._generator.team_spawn_cell)
+	var relic_center: Vector2i = loop._generator.rooms[loop._relic_room].position \
+		+ loop._generator.rooms[loop._relic_room].size / 2
+	var farthest_ok := true
+	for i in loop._generator.rooms.size():
+		if i == loop._generator.team_room:
+			continue
+		var c: Vector2i = loop._generator.rooms[i].position \
+			+ loop._generator.rooms[i].size / 2
+		if int(bfs.get(c, 0)) > int(bfs.get(relic_center, 0)):
+			farthest_ok = false
+	check(farthest_ok, "dungeon: reliquia na sala mais distante da entrada")
+	check(loop.brain.has_objective and not loop.brain.objective_route.is_empty(),
+		"dungeon: lider com rota de salas ate o objetivo")
 	state.forced_seed = 0
+	state.game_mode = 0 # volta para a arena nas secoes seguintes
 
 	# 11) Regressao do playtest de 28/12/2026: membro adicionado pelo
 	# laboratorio (+ Warrior, + Healer) nascia com skin Hunter e
@@ -1330,6 +1341,101 @@ func _init() -> void:
 	mage_dummy.queue_free()
 	await process_frame
 	state.forced_seed = 0
+
+	# 15) Corpo de inimigo: fade apos alguns segundos e limpeza
+	# total no fim da wave (mapa nao fica cheio de corpos).
+	var corpse = (load("res://project/scenes/Enemy.tscn") as PackedScene) \
+		.instantiate()
+	corpse.global_position = Vector2(2000, 2000)
+	root.add_child(corpse)
+	await process_frame
+	var corpse_died = corpse.get_node("StateMachine/died")
+	corpse_died.corpse_linger_seconds = 0.3
+	corpse_died.corpse_fade_seconds = 0.3
+	(corpse.get_node("HealthComponent") as HealthComponent).apply_damage(999)
+	await create_timer(0.45).timeout
+	check(is_instance_valid(corpse) and corpse.modulate.a < 0.9,
+		"corpo de inimigo entra em fade apos o tempo (a=%.2f)"
+		% (corpse.modulate.a if is_instance_valid(corpse) else -1.0))
+	await create_timer(0.6).timeout
+	check(not is_instance_valid(corpse),
+		"corpo de inimigo some de vez depois do fade")
+	var wave_corpse = (load("res://project/scenes/Enemy.tscn") as PackedScene) \
+		.instantiate()
+	wave_corpse.global_position = Vector2(2200, 2000)
+	root.add_child(wave_corpse)
+	await process_frame
+	(wave_corpse.get_node("HealthComponent") as HealthComponent) \
+		.apply_damage(999)
+	loop._known_enemies[wave_corpse] = true
+	loop._clear_corpses(0.15) # o que o fim da wave chama
+	await create_timer(0.5).timeout
+	check(not is_instance_valid(wave_corpse),
+		"limpeza de fim de wave remove os corpos restantes")
+
+	# 16) Dungeon Exploração: loop completo relíquia -> portal ->
+	# próximo andar, com simulação curta de exploração.
+	loop.queue_free()
+	await process_frame
+	paused = false
+	for child in root.get_children():
+		if child.get_node_or_null("ProjectileComponent") != null:
+			child.queue_free()
+	state.forced_seed = 42
+	state.game_mode = 1
+	state.team_classes = [SkinManager.SkinHumanoid.WARRIOR,
+		SkinManager.SkinHumanoid.ARCHER,
+		SkinManager.SkinHumanoid.HEALER] as Array[int]
+	loop = scene.instantiate()
+	root.add_child(loop)
+	await process_frame
+	await process_frame
+	loop._start_expedition()
+	await physics_frame
+	var dungeon_spawn: Vector2 = loop._generator.team_spawn_world()
+	var leader_body: Node2D = loop._leader_member()["body"]
+	for i in 900: # ~15s de exploração/combate
+		await physics_frame
+	check(is_instance_valid(leader_body)
+		and leader_body.global_position.distance_to(dungeon_spawn) > 120.0,
+		"dungeon: time explora e sai da sala de entrada (dist=%.0f)"
+		% leader_body.global_position.distance_to(dungeon_spawn))
+	# Coleta: teleporta o líder para a relíquia (a coleta em si é
+	# por proximidade, como no jogo).
+	if loop._relic_node != null:
+		leader_body.global_position = loop._relic_node.global_position
+		for i in 10:
+			await process_frame
+	check(loop._relic_collected and loop._portal_node != null
+		and loop._objective_text() == "Volte ao portal",
+		"dungeon: coletar a reliquia abre o portal e muda o objetivo")
+	check(loop._portal_node != null and loop._portal_node.global_position \
+			.distance_to(dungeon_spawn) < 40.0,
+		"dungeon: portal abre na sala de entrada")
+	var seed_floor1: int = loop._dungeon_seed
+	if loop._portal_node != null:
+		leader_body.global_position = loop._portal_node.global_position
+		for i in 10:
+			await process_frame
+			await physics_frame
+	check(loop._floor == 2 and loop._floors_completed == 1
+		and loop._dungeon_seed != seed_floor1
+		and loop._generator.is_fully_connected()
+		and loop._alive_enemy_count() == loop.dungeon_enemy_count(2, 3)
+		and loop._relic_node != null and not loop._relic_collected,
+		"dungeon: portal avanca o andar (nova seed, guardioes e reliquia)")
+	loop._end_expedition("recolhido")
+	for i in 10:
+		await process_frame
+	check(state.last_result.get("mode", "") == "dungeon"
+		and int(state.last_result.get("floors_completed", 0)) == 1,
+		"dungeon: relatorio mostra andares completados")
+	loop._return_to_lab()
+	await process_frame
+	check(state.team_classes.size() == 3 and state.game_mode == 1,
+		"dungeon: volta ao laboratorio com mesmo time e modo")
+	state.forced_seed = 0
+	state.game_mode = 0
 
 	print("FALHAS: ", failures.size())
 	quit(1 if failures.size() > 0 else 0)

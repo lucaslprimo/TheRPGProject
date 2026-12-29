@@ -520,6 +520,24 @@ func _track_enemies() -> void:
 func _on_enemy_died() -> void:
 	_kills += 1
 
+## Limpeza de corpos (playtest 28/12/2026): corpo de inimigo já some
+## sozinho com fade ~6s depois da morte (DiedState); no fim da wave
+## os restantes fazem fade rápido juntos, para a próxima onda começar
+## com o mapa limpo. Flecha grudada é filha do corpo e some junto.
+func _clear_corpses(fade_seconds: float = 0.8) -> void:
+	for enemy in _known_enemies.keys():
+		if not is_instance_valid(enemy):
+			_known_enemies.erase(enemy)
+			continue
+		var health := (enemy as Node).get_node_or_null("HealthComponent") \
+			as HealthComponent
+		if health != null and not health.alive:
+			var died := (enemy as Node).get_node_or_null("StateMachine/died")
+			if died != null and died.has_method("begin_fade"):
+				died.call("begin_fade", fade_seconds)
+			else:
+				(enemy as Node).queue_free()
+
 # --- Waves ---
 
 ## Quantos inimigos a onda traz para um time deste tamanho.
@@ -551,6 +569,7 @@ func _update_waves(delta: float) -> void:
 	elif _wave > 0 and _alive_enemy_count() == 0:
 		_waves_completed = _wave
 		_wave_pause_left = wave_pause_seconds
+		_clear_corpses()
 		_show_banner("Onda %d limpa!" % _wave, wave_pause_seconds)
 
 func _begin_next_wave() -> void:

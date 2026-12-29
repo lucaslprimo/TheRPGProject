@@ -22,8 +22,9 @@ extends Node2D
 ##   inimigos entrando pelas bordas em ondas crescentes.
 ## - DUNGEON (exploração): dungeon procedural BSP por seed, sem
 ##   waves — inimigos guardam as salas, o time explora até coletar
-##   a relíquia na sala mais distante e volta ao portal na entrada
-##   para descer ao próximo andar (nova seed, mais inimigos).
+##   a relíquia na sala mais distante, guardada por um boss;
+##   matar o boss encerra o andar e o jogador escolhe seguir
+##   para o próximo ou voltar ao laboratório.
 ## Hordas não combinam com a dungeon aleatória (decisão do Lucas),
 ## por isso são modos separados sobre o mesmo gerador/time/IA.
 ## `scenario_mode` abaixo é só o padrão inicial da cena; quem manda
@@ -53,7 +54,7 @@ const POSTURE_AXES := {
 enum ScenarioMode { ARENA, PROCEDURAL }
 ## Modo inicial da cena (o laboratório pode trocar; a escolha fica
 ## em ExpeditionState.game_mode). ARENA = waves em sala única.
-## PROCEDURAL = dungeon de exploração (relíquia + portal + andares).
+## PROCEDURAL = dungeon de exploração (boss + relíquia + andares).
 @export var scenario_mode: ScenarioMode = ScenarioMode.ARENA
 
 ## Balanceamento da dungeon, num lugar só: inimigos por andar =
@@ -66,23 +67,46 @@ enum ScenarioMode { ARENA, PROCEDURAL }
 @export var dungeon_max_enemies: int = 30
 @export var dungeon_floor_heal_ratio: float = 0.3
 
-## Boss da relíquia (28/12/2026): guarda a sala da relíquia e só
-## depois de morto o baú/relíquia libera e o portal pode abrir.
+## Boss da relíquia (28/12/2026): guarda a sala da relíquia;
+## matar o boss encerra o andar direto (relíquia coletada
+## automaticamente, sem voltar a lugar nenhum) e o jogador escolhe
+## seguir para o próximo andar ou voltar ao laboratório.
 ## Tipo randomizado por andar: melee de dano alto ou lançador de
 ## projétil grande em área. HP/dano sobem por andar.
-## Assets de boss do Lucas ainda não chegaram: por enquanto usa
-## skins existentes maiores com tint distinto. Quando os assets
-## subirem, trocar BOSS_SKINS/BOSS_TINTS aqui, num lugar só.
-const BOSS_SKINS: Array[int] = [4, 5, 3]
-const BOSS_TINTS: Array[Color] = [
-	Color(1.0, 0.55, 0.5), Color(0.75, 0.6, 1.0), Color(0.6, 1.0, 0.7)]
+## Assets reais do Lucas em project/assets/Boss/: strips de uma
+## linha (Idle/Walk), incompatíveis com a grade 4x7 dos
+## personagens, então o boss usa AnimatedSprite2D próprio.
+## Entram no sorteio os 16 com Idle/Walk utilizável; DragonBlue e
+## DragonGreen ficam de fora por enquanto (corpo em partes
+## separadas Head/Body/Wing, precisa de montagem própria).
+## Formato: nome -> [idle, frames_idle, walk, frames_walk]
+## (walk vazio = usa o idle também andando, boss flutuante).
+const BOSS_CATALOG := {
+	"DemonCyclop": ["Idle.png", 5, "Walk.png", 6],
+	"DemonCyclop2": ["Idle.png", 5, "Walk.png", 6],
+	"GiantBamboo": ["Idle.png", 6, "Walk.png", 12],
+	"GiantBamboo2": ["Idle.png", 6, "Walk.png", 12],
+	"GiantBlueSamurai": ["Idle.png", 12, "Walk.png", 12],
+	"GiantFlam": ["Idle.png", 5, "", 0],
+	"GiantFrog": ["Idle40x40.png", 5, "Jump.png", 6],
+	"GiantFrog2": ["Idle.png", 5, "Jump.png", 6],
+	"GiantRacoon": ["Idle.png", 6, "Jump.png", 5],
+	"GiantRacoonGold": ["Idle.png", 6, "Jump.png", 5],
+	"GiantRedSamurai": ["Idle.png", 12, "Walk.png", 12],
+	"GiantSlime": ["Idle.png", 5, "Jump.png", 13],
+	"GiantSlime2": ["Idle.png", 5, "Jump.png", 13],
+	"GiantSpirit": ["Idle.png", 5, "", 0],
+	"TenguBlue": ["Idle.png", 6, "Walk.png", 10],
+	"TenguRed": ["Idle.png", 6, "Walk.png", 10],
+}
 @export var boss_base_hp: int = 650
 @export var boss_hp_per_floor: int = 180
 @export var boss_melee_damage: int = 55
 @export var boss_melee_damage_per_floor: int = 6
 @export var boss_ranged_damage: int = 45
 @export var boss_ranged_damage_per_floor: int = 5
-@export var boss_scale: float = 1.7
+## Altura alvo do sprite do boss em px (normaliza os assets).
+@export var boss_sprite_height: float = 76.0
 
 ## Moedas (28/12/2026): inimigo morto dropa moedas que são
 ## absorvidas por proximidade (ímã), sem ir coletar uma a uma.
@@ -149,18 +173,23 @@ var _route_refresh_left: float = 0.0
 var _wave_rng := RandomNumberGenerator.new()
 
 ## Estado do modo Dungeon Exploração: andar atual, objetivo
-## (relíquia -> portal na entrada) e nós visuais dos dois.
+## (boss -> relíquia -> próximo andar) e o nó visual da relíquia.
 var _floor: int = 1
 var _floors_completed: int = 0
 var _relic_room: int = -1
 var _relic_node: Node2D
-var _portal_node: Node2D
 var _relic_collected: bool = false
 ## Boss do andar: nó, tipo ("melee"/"ranged") e se já caiu.
 ## Relíquia só é coletável com _boss_defeated.
 var _boss_node: CharacterBody2D
 var _boss_type: String = ""
+var _boss_name: String = ""
 var _boss_defeated: bool = false
+## Tempo até abrir a tela de andar completo após matar o boss
+## (deixa as moedas voarem e o fade/parabéns respirar).
+var _floor_complete_timer: float = -1.0
+var _floor_panel: PanelContainer
+var _floor_result: Label
 var _objective_point: Vector2 = Vector2.ZERO
 var _objective_room: int = -1
 var _pulse_time: float = 0.0
@@ -307,7 +336,7 @@ func _spawn_member(class_id: int, existing: CharacterBody2D = null) -> Dictionar
 		body.get_node("EquipmentCtrl") as EquipmentController)
 	if _generator and not _generator.is_arena:
 		# Dungeon: exploração por salas + percepção com linha de
-		# visão + objetivo do andar (relíquia/portal, atualizado
+		# visão + objetivo do andar (sala do boss, atualizado
 		# pelo manager). Na arena nada disso: líder aguarda no lugar.
 		member_brain.dungeon_mode = true
 		for room in _generator.rooms.size():
@@ -488,6 +517,30 @@ func _start_expedition() -> void:
 	_lab_panel.visible = false
 	if _gameover_panel:
 		_gameover_panel.visible = false
+
+	# Andar completo (boss morto): seguir ou voltar ao laboratório.
+	_floor_panel = _make_panel(layer, Vector2(340, 150), Vector2(600, 420))
+	var floor_box := VBoxContainer.new()
+	floor_box.add_theme_constant_override("separation", 10)
+	_floor_panel.add_child(floor_box)
+	_make_label(floor_box, "Andar completo!", 34)
+	_floor_result = _make_label(floor_box, "", 18)
+	_floor_result.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_floor_result.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	var next_floor := Button.new()
+	next_floor.text = "Seguir para o próximo andar"
+	next_floor.custom_minimum_size = Vector2(0, 52)
+	next_floor.pressed.connect(_advance_floor)
+	floor_box.add_child(next_floor)
+	var back_lab := Button.new()
+	back_lab.text = "Voltar ao laboratório"
+	back_lab.custom_minimum_size = Vector2(0, 52)
+	back_lab.pressed.connect(func() -> void:
+		_floor_panel.visible = false
+		get_tree().paused = false
+		_end_expedition("boss"))
+	floor_box.add_child(back_lab)
+	_floor_panel.visible = false
 	_hud_panel.visible = true
 	_rebuild_team_rows()
 	Engine.time_scale = ExpeditionState.game_speed
@@ -576,6 +629,30 @@ func _return_to_lab() -> void:
 	else:
 		# Sem cena atual (smoke test headless): só troca os painéis.
 		_gameover_panel.visible = false
+
+	# Andar completo (boss morto): seguir ou voltar ao laboratório.
+	_floor_panel = _make_panel(layer, Vector2(340, 150), Vector2(600, 420))
+	var floor_box := VBoxContainer.new()
+	floor_box.add_theme_constant_override("separation", 10)
+	_floor_panel.add_child(floor_box)
+	_make_label(floor_box, "Andar completo!", 34)
+	_floor_result = _make_label(floor_box, "", 18)
+	_floor_result.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_floor_result.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	var next_floor := Button.new()
+	next_floor.text = "Seguir para o próximo andar"
+	next_floor.custom_minimum_size = Vector2(0, 52)
+	next_floor.pressed.connect(_advance_floor)
+	floor_box.add_child(next_floor)
+	var back_lab := Button.new()
+	back_lab.text = "Voltar ao laboratório"
+	back_lab.custom_minimum_size = Vector2(0, 52)
+	back_lab.pressed.connect(func() -> void:
+		_floor_panel.visible = false
+		get_tree().paused = false
+		_end_expedition("boss"))
+	floor_box.add_child(back_lab)
+	_floor_panel.visible = false
 		_show_lab()
 
 func _reason_text(reason: String) -> String:
@@ -583,6 +660,7 @@ func _reason_text(reason: String) -> String:
 		"resgatado": "o aventureiro foi teleportado de volta antes de morrer",
 		"resgatados": "todo o time foi resgatado, um a um",
 		"recolhido": "você recolheu o time",
+		"boss": "você voltou ao laboratório depois de derrotar o boss",
 	}.get(reason, "a expedição terminou")
 
 ## Resgate individual: sai da dungeon, os outros continuam. Só
@@ -832,11 +910,12 @@ func _show_banner(text: String, seconds: float) -> void:
 
 # --- Modo Dungeon Exploração ---
 #
-# Loop do andar: explorar a dungeon procedural, coletar a relíquia
-# na sala mais distante da entrada, voltar ao portal que abre na
-# sala de entrada e descer ao próximo andar (nova seed, mais
-# inimigos, cura parcial). Matar todos NÃO é obrigatório: inimigos
-# guardam as salas (awareness) e o time se defende no caminho.
+# Loop do andar: explorar a dungeon procedural até a sala mais
+# distante, derrotar o boss que guarda a relíquia e escolher
+# seguir para o próximo andar (nova seed, mais inimigos, cura
+# parcial) ou voltar ao laboratório. Matar todos os guardiões
+# NÃO é obrigatório: eles guardam as salas (awareness) e o time
+# se defende no caminho.
 
 ## Quantos guardiões o andar tem para um time deste tamanho.
 func dungeon_enemy_count(floor_number: int, team_size: int) -> int:
@@ -849,9 +928,6 @@ func dungeon_enemy_count(floor_number: int, team_size: int) -> int:
 ## salas (a da relíquia ganha guarda extra).
 func _setup_floor() -> void:
 	_relic_collected = false
-	if _portal_node and is_instance_valid(_portal_node):
-		_portal_node.queue_free()
-	_portal_node = null
 	if _relic_node and is_instance_valid(_relic_node):
 		_relic_node.queue_free()
 	_relic_room = _farthest_room()
@@ -946,9 +1022,9 @@ func _leader_member() -> Dictionary:
 	return {}
 
 func _objective_text() -> String:
-	if _relic_collected:
-		return "Volte ao portal"
-	return "Pegue a relíquia" if _boss_defeated else "Derrote o boss"
+	if _boss_defeated:
+		return "Andar completo!"
+	return "Derrote o boss (%s)" % _boss_name
 
 ## HP do boss no andar (puro/testável).
 func boss_hp(floor_number: int) -> int:
@@ -959,7 +1035,10 @@ func boss_hp(floor_number: int) -> int:
 ## Como os guardiões, só reage pelo awareness (não caça de longe).
 func _spawn_boss() -> void:
 	_boss_defeated = false
+	_floor_complete_timer = -1.0
 	_boss_type = "ranged" if _wave_rng.randf() < 0.5 else "melee"
+	var names := BOSS_CATALOG.keys()
+	_boss_name = names[_wave_rng.randi_range(0, names.size() - 1)]
 	var weapon: WeaponData
 	if _boss_type == "ranged":
 		weapon = (load("res://project/resources/weapons/mage_wand.tres")
@@ -973,26 +1052,83 @@ func _spawn_boss() -> void:
 		weapon = (load(ENEMY_WEAPONS["axe"]) as WeaponData).duplicate()
 		weapon.damage = boss_melee_damage \
 			+ boss_melee_damage_per_floor * (_floor - 1)
-	var skin_index := _wave_rng.randi_range(0, BOSS_SKINS.size() - 1)
 	var center := _generator.room_center_world(_relic_room)
 	_boss_node = _spawn_enemy(center + Vector2(0, 36), weapon, false,
-		"Floor%dBoss" % _floor, BOSS_SKINS[skin_index])
-	_boss_node.scale = Vector2.ONE * boss_scale
+		"Floor%dBoss" % _floor)
 	_boss_node.add_to_group(&"boss")
 	var health := _boss_node.get_node("HealthComponent") as HealthComponent
 	health.max_hp = boss_hp(_floor)
 	health.current_hp = health.max_hp
-	var skin := _boss_node.get_node_or_null("Skin") as Sprite2D
-	if skin:
-		skin.modulate = BOSS_TINTS[skin_index]
-		skin.set_meta(&"base_modulate", BOSS_TINTS[skin_index])
+	_apply_boss_sprite(_boss_node, _boss_name)
 	health.died.connect(_on_boss_died)
 
+## Troca o visual humanoid pelo asset de boss: esconde Skin e
+## sprites de arma (hitboxes continuam) e adiciona um
+## AnimatedSprite2D com Idle/Walk do strip, altura normalizada.
+func _apply_boss_sprite(boss: CharacterBody2D, boss_name: String) -> void:
+	for node_name in ["Skin", "MeleeWeapon/WeaponSkin",
+			"RangedWeapon/Bow", "RangedWeapon/Arrow"]:
+		var node := boss.get_node_or_null(node_name) as CanvasItem
+		if node:
+			node.visible = false
+	var entry: Array = BOSS_CATALOG[boss_name]
+	var frames := SpriteFrames.new()
+	_add_strip_animation(frames, &"idle", boss_name, entry[0], entry[1])
+	if entry[2] != "":
+		_add_strip_animation(frames, &"walk", boss_name, entry[2], entry[3])
+	else:
+		_add_strip_animation(frames, &"walk", boss_name, entry[0], entry[1])
+	var sprite := AnimatedSprite2D.new()
+	sprite.name = "BossSprite"
+	sprite.sprite_frames = frames
+	sprite.animation = &"idle"
+	sprite.z_index = 5
+	var idle_tex := load("res://project/assets/Boss/%s/%s"
+		% [boss_name, entry[0]]) as Texture2D
+	var scale_factor := boss_sprite_height / float(idle_tex.get_height())
+	sprite.scale = Vector2.ONE * scale_factor
+	sprite.position.y = -boss_sprite_height * 0.32
+	boss.add_child(sprite)
+	sprite.play()
+
+func _add_strip_animation(frames: SpriteFrames, anim: StringName,
+		boss_name: String, file_name: String, frame_count: int) -> void:
+	var tex := load("res://project/assets/Boss/%s/%s"
+		% [boss_name, file_name]) as Texture2D
+	frames.add_animation(anim)
+	frames.set_animation_loop(anim, true)
+	frames.set_animation_speed(anim, 8.0)
+	var frame_width := tex.get_width() / maxi(1, frame_count)
+	for i in frame_count:
+		var atlas := AtlasTexture.new()
+		atlas.atlas = tex
+		atlas.region = Rect2(i * frame_width, 0,
+			frame_width, tex.get_height())
+		frames.add_frame(anim, atlas)
+
+## Boss caiu: andar completo direto. Relíquia coletada
+## automaticamente (relatório), moedas do boss voam, e em ~1,4s
+## abre a escolha: próximo andar ou voltar ao laboratório.
 func _on_boss_died() -> void:
+	if _boss_defeated:
+		return
 	_boss_defeated = true
+	_relic_collected = true
+	_floors_completed += 1
 	if _relic_node and is_instance_valid(_relic_node):
 		_relic_node.modulate = Color.WHITE
-	_show_banner("Boss derrotado! Pegue a relíquia", 3.0)
+	_show_banner("Boss derrotado! Andar %d completo!" % _floor, 2.5)
+	_floor_complete_timer = 1.4
+
+func _show_floor_complete() -> void:
+	_floor_result.text = "Parabéns! %s caiu e a relíquia do andar %d é sua.\n\nAbates: %d   Moedas da run: %d (total %d)\nAndares completados: %d" % [
+		_boss_name, _floor, _kills, _coins_run,
+		ExpeditionState.coins_total, _floors_completed]
+	_floor_panel.visible = true
+	_floor_panel.modulate = Color(1, 1, 1, 0)
+	var tween := create_tween()
+	tween.tween_property(_floor_panel, "modulate:a", 1.0, 0.45)
+	get_tree().paused = true
 
 func _update_dungeon(delta: float) -> void:
 	if _ending:
@@ -1004,40 +1140,39 @@ func _update_dungeon(delta: float) -> void:
 		_refresh_enemy_routes()
 		_refresh_objective_routes()
 	_pulse_objective_nodes()
-	# Coleta da relíquia / chegada ao portal: qualquer membro vivo
-	# encostando resolve (o time anda junto, quem chegar primeiro).
-	for member in members:
-		if member["rescued"]:
-			continue
-		var pos := (member["body"] as Node2D).global_position
-		if _boss_defeated and not _relic_collected and _relic_node \
-				and pos.distance_to(_relic_node.global_position) < 30.0:
-			_collect_relic()
-			break
-		if _relic_collected and _portal_node \
-				and pos.distance_to(_portal_node.global_position) < 34.0:
-			_advance_floor()
-			break
+	_update_boss_animation()
+	# Boss caiu: contagem curta para as moedas voarem, depois a
+	# tela de andar completo com a escolha do jogador.
+	if _floor_complete_timer > 0.0:
+		_floor_complete_timer -= delta
+		if _floor_complete_timer <= 0.0:
+			_collect_remaining_coins()
+			_show_floor_complete()
 
-func _collect_relic() -> void:
-	_relic_collected = true
-	if _relic_node and is_instance_valid(_relic_node):
-		_relic_node.queue_free()
-	_relic_node = null
-	# Portal abre na sala de entrada: voltar pelo caminho explorado
-	# (com os guardiões que restaram) é metade do loop do andar.
-	_portal_node = _make_portal_node()
-	_portal_node.global_position = _generator.team_spawn_world()
-	_live.add_child(_portal_node)
-	_set_objective(_portal_node.global_position, _generator.team_room)
-	_show_banner("Relíquia coletada! Volte ao portal", 3.0)
+## Idle/Walk do boss conforme o movimento, virando para o lado
+## que ele anda (os strips são de frente/lado, sem direções).
+func _update_boss_animation() -> void:
+	if _boss_node == null or not is_instance_valid(_boss_node):
+		return
+	var sprite := _boss_node.get_node_or_null("BossSprite") \
+		as AnimatedSprite2D
+	if sprite == null:
+		return
+	var velocity := _boss_node.velocity
+	var anim := &"walk" if velocity.length() > 12.0 else &"idle"
+	if sprite.animation != anim:
+		sprite.play(anim)
+	if absf(velocity.x) > 4.0:
+		sprite.flip_h = velocity.x < 0.0
 
 ## Desce ao próximo andar: nova seed/mapa, time de volta à entrada
 ## em formação, cura parcial, guardiões e relíquia novos. HP e
 ## composição persistem; corpos/projéteis do andar anterior somem.
 func _advance_floor() -> void:
-	_floors_completed += 1
 	_floor += 1
+	if _floor_panel:
+		_floor_panel.visible = false
+	get_tree().paused = false
 	_dungeon_seed = _dungeon_seed * 31 + _floor * 100003
 	ExpeditionState.last_seed = _dungeon_seed
 	_wave_rng.seed = _dungeon_seed * 7919 + 13
@@ -1069,7 +1204,7 @@ func _advance_floor() -> void:
 	if camera:
 		camera.global_position = _spawn_origin
 	_setup_floor()
-	_show_banner("Andar %d — derrote o boss" % _floor, 3.0)
+	_show_banner("Andar %d — derrote o boss (%s)" % [_floor, _boss_name], 3.0)
 
 func _clear_floor_entities() -> void:
 	_boss_node = null
@@ -1106,27 +1241,6 @@ func _make_relic_node() -> Node2D:
 	node.add_child(gem)
 	return node
 
-## Portal de saída: círculo mágico grande girando/pulsando.
-func _make_portal_node() -> Node2D:
-	var node := Node2D.new()
-	node.name = "Portal"
-	node.z_index = 40
-	var circle := Sprite2D.new()
-	circle.name = "Circle"
-	circle.texture = load(
-		"res://project/assets/Magic/Circle/SpriteSheetSpark.png")
-	circle.hframes = 6
-	circle.scale = Vector2(2.6, 2.6)
-	circle.modulate = Color(0.55, 0.85, 1.0, 0.95)
-	node.add_child(circle)
-	var aura := Sprite2D.new()
-	aura.texture = load("res://project/assets/Magic/Aura/SpriteSheet.png")
-	aura.hframes = 5
-	aura.scale = Vector2(1.8, 1.8)
-	aura.modulate = Color(0.55, 0.85, 1.0, 0.7)
-	node.add_child(aura)
-	return node
-
 func _pulse_objective_nodes() -> void:
 	var pulse := 1.0 + 0.12 * sin(_pulse_time * 3.2)
 	if _relic_node and is_instance_valid(_relic_node):
@@ -1134,11 +1248,6 @@ func _pulse_objective_nodes() -> void:
 		if gem:
 			gem.scale = Vector2.ONE * 2.2 * pulse
 			gem.position.y = -8.0 + 3.0 * sin(_pulse_time * 2.4)
-	if _portal_node and is_instance_valid(_portal_node):
-		var circle := _portal_node.get_node_or_null("Circle") as Sprite2D
-		if circle:
-			circle.rotation += 0.02
-			circle.scale = Vector2.ONE * 2.6 * pulse
 
 # --- Montar o time no laboratório ---
 
@@ -1284,6 +1393,30 @@ func _build_ui() -> void:
 	gameover_box.add_child(back)
 	_gameover_panel.visible = false
 
+	# Andar completo (boss morto): seguir ou voltar ao laboratório.
+	_floor_panel = _make_panel(layer, Vector2(340, 150), Vector2(600, 420))
+	var floor_box := VBoxContainer.new()
+	floor_box.add_theme_constant_override("separation", 10)
+	_floor_panel.add_child(floor_box)
+	_make_label(floor_box, "Andar completo!", 34)
+	_floor_result = _make_label(floor_box, "", 18)
+	_floor_result.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_floor_result.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	var next_floor := Button.new()
+	next_floor.text = "Seguir para o próximo andar"
+	next_floor.custom_minimum_size = Vector2(0, 52)
+	next_floor.pressed.connect(_advance_floor)
+	floor_box.add_child(next_floor)
+	var back_lab := Button.new()
+	back_lab.text = "Voltar ao laboratório"
+	back_lab.custom_minimum_size = Vector2(0, 52)
+	back_lab.pressed.connect(func() -> void:
+		_floor_panel.visible = false
+		get_tree().paused = false
+		_end_expedition("boss"))
+	floor_box.add_child(back_lab)
+	_floor_panel.visible = false
+
 ## Linha do laboratório por personagem: nome/descrição + os dois
 ## sliders de postura. Sem +/- de composição: o time é fixo.
 func _make_class_row(parent: Node, class_id: int) -> void:
@@ -1409,7 +1542,7 @@ func _show_lab() -> void:
 	get_tree().paused = true
 	if ExpeditionState.last_result.is_empty():
 		_lab_result.text = "Seu time fixo de quatro aventureiros já nasce equipado. Ajuste a postura de cada um e envie para a dungeon. Quem estiver prestes a morrer é teleportado de volta individualmente.\n%s (seed %d)." % [
-			"Dungeon: explore, derrote o boss da sala da relíquia, pegue a relíquia e volte ao portal para descer de andar" \
+			"Dungeon: explore, derrote o boss da sala da relíquia e escolha seguir de andar ou voltar" \
 				if _is_dungeon_mode() else \
 				"Arena: grande sala única, time no centro, inimigos em ondas crescentes pelas bordas",
 			_dungeon_seed]

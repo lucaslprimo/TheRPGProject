@@ -863,7 +863,7 @@ func _threat_to_ally() -> Dictionary:
 			if not is_instance_valid(enemy) or not (enemy is Node2D) \
 					or not _is_alive(enemy):
 				continue
-			var dist := node.global_position.distance_to(
+			var dist: float = node.global_position.distance_to(
 				enemy.global_position)
 			if dist < nearest_dist and _can_perceive(enemy,
 					body.global_position.distance_to(enemy.global_position)):

@@ -4,8 +4,13 @@ extends RefCounted
 ## Definição única das classes de aventureiro do modo idle (28/12/2026).
 ##
 ## Classe -> skin, arma pré-equipada, HP, velocidade, cast e
-## personalidade (pesos da utility AI). A interface principal do jogador é montar o time com
-## estas classes; os sliders viraram ajuste fino/debug por membro.
+## postura padrão. O time é FIXO (Warrior, Archer, Healer, Mage,
+## sem duplicados — decisão do Lucas em 28/12/2026); o que o
+## jogador configura no laboratório é a POSTURA de cada um:
+##   stance  -1 (cauteloso) .. +1 (agressivo), uma balança só
+##   support -1 (front/egoísmo) .. +1 (suporte/protege aliados)
+## Progressão futura (desbloquear personagens/buffs com moedas)
+## entra por cima disto, sem mudar as definições.
 ##
 ## HP: as armas dão o mesmo dano em players e inimigos (espada 20,
 ## arco 30, machado 50) e o HP antigo de 100 caía em ~2 hits de
@@ -17,7 +22,9 @@ const WARRIOR := SkinManager.SkinHumanoid.WARRIOR
 const HEALER := SkinManager.SkinHumanoid.HEALER
 const MAGE := SkinManager.SkinHumanoid.MAGE
 
-const MAX_TEAM_SIZE := 6
+const MAX_TEAM_SIZE := 4
+## Time fixo da expedição, nesta ordem (Warrior lidera).
+const FIXED_TEAM: Array[int] = [WARRIOR, ARCHER, HEALER, MAGE]
 
 const DEFINITIONS := {
 	ARCHER: {
@@ -27,8 +34,7 @@ const DEFINITIONS := {
 		"max_hp": 180,
 		"move_speed": 165, # mais rápido: kite e reposicionamento
 		"cast_time": 0.0,
-		"weights": {"aggression": 1.0, "caution": 1.35, "greed": 0.0,
-			"skill_use": 1.2, "support": 0.0},
+		"posture": {"stance": -0.45, "support": 0.1},
 		"ranged_attack_range": 160.0,
 		"ranged_preferred_distance": 115.0,
 		"formation_offset": Vector2(-28, -26),
@@ -41,8 +47,7 @@ const DEFINITIONS := {
 		"max_hp": 320,
 		"move_speed": 120, # tanque pesado, mais lento que o Archer
 		"cast_time": 0.0,
-		"weights": {"aggression": 1.6, "caution": 0.45, "greed": 0.0,
-			"skill_use": 0.7, "support": 0.0},
+		"posture": {"stance": 0.65, "support": -0.35},
 		"ranged_attack_range": 160.0,
 		"ranged_preferred_distance": 115.0,
 		"formation_offset": Vector2(24, 0),
@@ -56,8 +61,7 @@ const DEFINITIONS := {
 		"move_speed": 115, # castador lento
 		"cast_time": 1.0, # parado castando; cura instantânea no fim
 		"cast_range": 220.0, # range máximo da cura instantânea
-		"weights": {"aggression": 0.45, "caution": 1.6, "greed": 0.0,
-			"skill_use": 1.3, "support": 2.0},
+		"posture": {"stance": -0.7, "support": 0.9},
 		"ranged_attack_range": 220.0,
 		"ranged_preferred_distance": 150.0,
 		"formation_offset": Vector2(-44, 0),
@@ -70,8 +74,7 @@ const DEFINITIONS := {
 		"max_hp": 160,
 		"move_speed": 115, # castador lento
 		"cast_time": 1.6, # cast longo balanceia o dano em área
-		"weights": {"aggression": 1.35, "caution": 1.1, "greed": 0.0,
-			"skill_use": 1.0, "support": 0.0},
+		"posture": {"stance": -0.35, "support": -0.1},
 		"ranged_attack_range": 155.0,
 		"ranged_preferred_distance": 100.0,
 		"formation_offset": Vector2(-28, 26),
@@ -81,6 +84,9 @@ const DEFINITIONS := {
 
 static func definition(class_id: int) -> Dictionary:
 	return DEFINITIONS.get(class_id, DEFINITIONS[ARCHER])
+
+static func default_posture(class_id: int) -> Dictionary:
+	return (definition(class_id)["posture"] as Dictionary).duplicate()
 
 static func label(class_id: int) -> String:
 	return definition(class_id).get("label", "Archer")

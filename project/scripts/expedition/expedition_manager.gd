@@ -42,11 +42,12 @@ const ENEMY_WEAPONS := {
 # então usamos só a textura nine-patch do painel dele.
 const PANEL_TEXTURE_PATH := "res://template/theme/theme_1/nine_path_panel.png"
 
-const WEIGHT_LABELS := {
-	"aggression": "Agressividade",
-	"caution": "Cautela",
-	"skill_use": "Uso de skill",
-	"support": "Suporte/cura",
+## Postura por personagem (28/12/2026): dois eixos opostos, um
+## slider cada. stance: cautela <-> agressividade.
+## support: front/egoísmo <-> suporte (protege aliados).
+const POSTURE_AXES := {
+	"stance": ["Cautela", "Agressividade"],
+	"support": ["Front", "Suporte"],
 }
 
 enum ScenarioMode { ARENA, PROCEDURAL }
@@ -137,8 +138,7 @@ func _is_dungeon_mode() -> bool:
 var _lab_panel: PanelContainer
 var _lab_result: Label
 var _lab_team_label: Label
-var _lab_count_labels: Dictionary = {}
-var _hud_panel: PanelContainer
+var var _hud_panel: PanelContainer
 var _hud_team_box: VBoxContainer
 var _hud_rows: Array[Dictionary] = []
 var _hud_decision: Label
@@ -211,14 +211,11 @@ func _setup_scenario() -> void:
 		# clicar num membro no painel volta a seguir.
 		camera.set("free_camera_enabled", true)
 
+## Time fixo de 4 (Warrior, Archer, Healer, Mage), sem duplicados
+## e sem montar composição no laboratório (28/12/2026). O que o
+## jogador configura é a postura de cada um.
 func _validated_team_classes() -> Array[int]:
-	var classes: Array[int] = []
-	for class_id in ExpeditionState.team_classes:
-		if AdventurerClass.DEFINITIONS.has(class_id) \
-				and classes.size() < AdventurerClass.MAX_TEAM_SIZE:
-			classes.append(class_id)
-	if classes.is_empty():
-		classes.append(SkinManager.SkinHumanoid.ARCHER)
+	var classes := AdventurerClass.FIXED_TEAM.duplicate()
 	ExpeditionState.team_classes = classes.duplicate()
 	return classes
 
@@ -267,6 +264,8 @@ func _spawn_member(class_id: int, existing: CharacterBody2D = null) -> Dictionar
 	member_brain.name = "HeroBrain"
 	body.add_child(member_brain)
 	member_brain.apply_class(class_id)
+	# Postura configurada no laboratório (ou padrão da classe).
+	member_brain.posture = ExpeditionState.get_posture(class_id)
 	member_brain.setup(body, health,
 		body.get_node("EquipmentCtrl") as EquipmentController)
 	if _generator and not _generator.is_arena:
@@ -1004,42 +1003,9 @@ func _choose_game_mode(mode: int) -> void:
 	else:
 		_show_lab()
 
-func _add_to_team(class_id: int) -> void:
-	if members.size() >= AdventurerClass.MAX_TEAM_SIZE:
-		return
-	ExpeditionState.team_classes.append(class_id)
-	_spawn_member(class_id)
-	_reposition_formation()
-	_assign_team_roles()
-	_refresh_lab_team()
-	_rebuild_team_rows()
-
-func _remove_from_team(class_id: int) -> void:
-	if members.size() <= 1:
-		return
-	for i in range(members.size() - 1, -1, -1):
-		if members[i]["class_id"] == class_id:
-			var member := members[i]
-			members.remove_at(i)
-			ExpeditionState.team_classes.remove_at(
-				ExpeditionState.team_classes.rfind(class_id))
-			(member["body"] as Node).queue_free()
-			break
-	_select_default_member()
-	_reposition_formation()
-	_assign_team_roles()
-	_refresh_lab_team()
-	_rebuild_team_rows()
-
 func _refresh_lab_team() -> void:
-	var counts: Dictionary = {}
-	for member in members:
-		counts[member["class_id"]] = counts.get(member["class_id"], 0) + 1
-	for class_id in _lab_count_labels:
-		(_lab_count_labels[class_id] as Label).text = \
-			str(counts.get(class_id, 0))
-	_lab_team_label.text = "Time: %d/%d aventureiros" % [
-		members.size(), AdventurerClass.MAX_TEAM_SIZE]
+	_lab_team_label.text = \
+		"Time fixo: Warrior, Archer, Healer e Mage — ajuste a postura de cada um"
 
 # --- UI simples (laboratório + painel do time) ---
 
@@ -1047,7 +1013,7 @@ func _build_ui() -> void:
 	var layer := CanvasLayer.new()
 	layer.process_mode = Node.PROCESS_MODE_ALWAYS
 	add_child(layer)
-	_lab_panel = _make_panel(layer, Vector2(300, 36), Vector2(680, 648))
+	_lab_panel = _make_panel(layer, Vector2(250, 10), Vector2(780, 700))
 	var lab_box := VBoxContainer.new()
 	lab_box.add_theme_constant_override("separation", 8)
 	_lab_panel.add_child(lab_box)
@@ -1111,9 +1077,16 @@ func _build_ui() -> void:
 	hud_box.add_child(_debug_box)
 	_make_label(_debug_box,
 		"Câmera: arraste c/ botão direito/meio; clique num membro p/ seguir.", 11)
-	_make_label(_debug_box, "Ajuste fino do membro focado:", 12)
-	for key in WEIGHT_LABELS:
-		_make_weight_slider(_debug_box, key)
+	_make_label(_debug_box, "Postura do membro focado:", 12)
+	for key in POSTURE_AXES:
+		var ends: Array = POSTURE_AXES[key]
+		_sliders[key] = _make_posture_slider(_debug_box, ends[0],
+			ends[1], 0.0, func(value: float) -> void:
+				if brain and selected_index < members.size():
+					ExpeditionState.set_posture(
+						members[selected_index]["class_id"], key, value)
+					brain.posture = ExpeditionState.get_posture(
+						members[selected_index]["class_id"]))
 	var buttons := HBoxContainer.new()
 	hud_box.add_child(buttons)
 	var recall := Button.new()
@@ -1157,28 +1130,45 @@ func _build_ui() -> void:
 	gameover_box.add_child(back)
 	_gameover_panel.visible = false
 
+## Linha do laboratório por personagem: nome/descrição + os dois
+## sliders de postura. Sem +/- de composição: o time é fixo.
 func _make_class_row(parent: Node, class_id: int) -> void:
 	var def := AdventurerClass.definition(class_id)
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 8)
-	parent.add_child(row)
-	var info := _make_label(row, "%s — %s (HP %d)" % [
+	_make_label(parent, "%s — %s (HP %d)" % [
 		def["label"], def["description"], def["max_hp"]], 16)
-	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var minus := Button.new()
-	minus.text = "-"
-	minus.custom_minimum_size = Vector2(38, 34)
-	minus.pressed.connect(func() -> void: _remove_from_team(class_id))
-	row.add_child(minus)
-	var count := _make_label(row, "0", 18)
-	count.custom_minimum_size = Vector2(24, 0)
-	count.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_lab_count_labels[class_id] = count
-	var plus := Button.new()
-	plus.text = "+"
-	plus.custom_minimum_size = Vector2(38, 34)
-	plus.pressed.connect(func() -> void: _add_to_team(class_id))
-	row.add_child(plus)
+	var posture := ExpeditionState.get_posture(class_id)
+	for key in POSTURE_AXES:
+		var ends: Array = POSTURE_AXES[key]
+		_make_posture_slider(parent, ends[0], ends[1],
+			float(posture[key]), func(value: float) -> void:
+				ExpeditionState.set_posture(class_id, key, value)
+				for member in members:
+					if member["class_id"] == class_id:
+						(member["brain"] as HeroBrain).posture = \
+							ExpeditionState.get_posture(class_id))
+
+## Slider de postura -1..1 com os dois polos rotulados.
+func _make_posture_slider(parent: Node, left_label: String,
+		right_label: String, initial: float,
+		on_change: Callable) -> HSlider:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 6)
+	parent.add_child(row)
+	var left := _make_label(row, left_label, 12)
+	left.custom_minimum_size = Vector2(86, 0)
+	left.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	var slider := HSlider.new()
+	slider.min_value = -1.0
+	slider.max_value = 1.0
+	slider.step = 0.05
+	slider.value = initial
+	slider.custom_minimum_size = Vector2(130, 0)
+	slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(slider)
+	var right := _make_label(row, right_label, 12)
+	right.custom_minimum_size = Vector2(86, 0)
+	slider.value_changed.connect(on_change)
+	return slider
 
 func _rebuild_team_rows() -> void:
 	if _hud_team_box == null:
@@ -1251,32 +1241,12 @@ func _make_label(parent: Node, text: String, font_size: int) -> Label:
 	parent.add_child(label)
 	return label
 
-func _make_weight_slider(parent: Node, key: String) -> void:
-	var row := HBoxContainer.new()
-	parent.add_child(row)
-	var label := _make_label(row, WEIGHT_LABELS[key], 13)
-	label.custom_minimum_size = Vector2(120, 0)
-	var slider := HSlider.new()
-	slider.min_value = 0.0
-	slider.max_value = 2.0
-	slider.step = 0.05
-	slider.custom_minimum_size = Vector2(130, 0)
-	slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	row.add_child(slider)
-	var value_label := _make_label(row, "0.00", 13)
-	_sliders[key] = {"slider": slider, "label": value_label}
-	slider.value_changed.connect(func(value: float) -> void:
-		if brain:
-			brain.weights[key] = value
-		value_label.text = "%.2f" % value)
-
 func _sync_sliders_to_selected() -> void:
 	if brain == null:
 		return
 	for key in _sliders:
-		var value: float = brain.weights.get(key, 0.0)
-		(_sliders[key]["slider"] as HSlider).set_value_no_signal(value)
-		(_sliders[key]["label"] as Label).text = "%.2f" % value
+		(_sliders[key] as HSlider).set_value_no_signal(
+			brain.stance if key == "stance" else brain.support_axis)
 
 func _show_lab() -> void:
 	_hud_panel.visible = false
@@ -1284,7 +1254,7 @@ func _show_lab() -> void:
 	_refresh_lab_team()
 	get_tree().paused = true
 	if ExpeditionState.last_result.is_empty():
-		_lab_result.text = "Monte seu time de aventureiros e envie para a dungeon. Cada classe já nasce equipada e com comportamento próprio. Quem estiver prestes a morrer é teleportado de volta individualmente.\n%s (seed %d)." % [
+		_lab_result.text = "Seu time fixo de quatro aventureiros já nasce equipado. Ajuste a postura de cada um e envie para a dungeon. Quem estiver prestes a morrer é teleportado de volta individualmente.\n%s (seed %d)." % [
 			"Dungeon: explore, colete a relíquia na sala mais distante e volte ao portal para descer de andar" \
 				if _is_dungeon_mode() else \
 				"Arena: grande sala única, time no centro, inimigos em ondas crescentes pelas bordas",

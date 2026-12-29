@@ -7,11 +7,15 @@ extends InputHandler
 ## pelo teclado: vetor de movimento, alvo e sinais attack/skill/interact.
 ## A cada `decision_interval` ele pontua as ações possíveis a partir do
 ## contexto (vida, inimigo mais perto, itens, perigo) multiplicado pelos
-## pesos que o jogador/mago ajusta ("estímulos" de treinamento):
-##   aggression -> caçar/atacar
-##   caution    -> recuar e recuperar vida (regen fora de combate)
-##   greed      -> coletar itens/armas no chão
-##   skill_use  -> desviar usando a skill de mobilidade (dash)
+## POSTURA que o jogador configura no laboratório (28/12/2026):
+##   stance  -1 cauteloso <-> +1 agressivo (uma balança só: quanto
+##           mais agressivo, menos cauteloso, e vice-versa)
+##   support -1 front/egoísmo <-> +1 suporte (protege aliados:
+##           ataca quem está atacando um aliado ameaçado; no Healer
+##           também pesa a prioridade da cura)
+## Ganância e uso de skill saíram: skill usa sempre que coerente e
+## o dash de mobilidade está DESATIVADO na IA por enquanto (decisão
+## do Lucas; as skills continuam existindo para o modo manual).
 ## A ação de maior pontuação vence. `current_action` e `current_scores`
 ## ficam expostos para o HUD mostrar o "pensamento" ao vivo.
 ##
@@ -99,15 +103,18 @@ var _stuck_anchor: Vector2 = Vector2.ZERO
 ## Suavização da direção final (maior = responde mais rápido, sem tremida).
 @export var steer_smoothing: float = 10.0
 
-## Pesos de personalidade (0.0 a 2.0). No modo idle vêm da classe
-## (AdventurerClass); sliders são só ajuste fino/debug por membro.
-var weights: Dictionary = {
-	"aggression": 1.0,
-	"caution": 1.0,
-	"greed": 0.0,
-	"skill_use": 1.0,
-	"support": 0.0,
-}
+## Postura (-1.0 a 1.0 em cada eixo). Padrão vem da classe
+## (AdventurerClass); o laboratório sobrescreve por personagem e
+## persiste em ExpeditionState.postures.
+var stance: float = 0.0 # -1 cauteloso .. +1 agressivo
+var support_axis: float = 0.0 # -1 front/egoísmo .. +1 suporte
+
+var posture: Dictionary:
+	get:
+		return {"stance": stance, "support": support_axis}
+	set(value):
+		stance = clampf(float(value.get("stance", 0.0)), -1.0, 1.0)
+		support_axis = clampf(float(value.get("support", 0.0)), -1.0, 1.0)
 
 ## Classe do aventureiro (SkinManager.SkinHumanoid) e papel no time.
 var class_id: int = -1
@@ -142,6 +149,9 @@ var target_enemy: Node2D
 var target_item: Node2D
 ## Aliado mais necessitado de cura (só Healer).
 var target_ally: Node2D
+## Aliado ameaçado que estou protegendo (postura de suporte alta):
+## meu alvo vira o inimigo que está atacando ele.
+var _protect_ally: Node2D
 
 var _move_vector: Vector2 = Vector2.ZERO
 ## Direção "crua" que a decisão pediu; o steering (zigue-zague de fuga +
@@ -183,7 +193,7 @@ func apply_class(p_class_id: int) -> void:
 	var def := AdventurerClass.definition(p_class_id)
 	cast_time = def.get("cast_time", 0.0)
 	cast_range = def.get("cast_range", cast_range)
-	weights = (def["weights"] as Dictionary).duplicate()
+	posture = AdventurerClass.default_posture(p_class_id)
 	formation_offset = def.get("formation_offset", Vector2.ZERO)
 	ranged_attack_range = def.get("ranged_attack_range", ranged_attack_range)
 	ranged_preferred_distance = def.get(
@@ -338,23 +348,24 @@ func _raycast_wall(dir: Vector2, length: float) -> Dictionary:
 	query.collide_with_bodies = true
 	return body.get_world_2d().direct_space_state.intersect_ray(query)
 
-## Pontuação pura (testável sem cena): contexto + pesos -> scores por ação.
+## Pontuação pura (testável sem cena): contexto + postura -> scores.
+## A balança stance vira agressividade/cautela opostas; support
+## pesa a cura do Healer (proteger aliado é escolha de alvo, no
+## _decide). Sem ganância e sem dash: collect/dodge nunca vencem.
 static func compute_scores(ctx: Dictionary, w: Dictionary) -> Dictionary:
 	var hp: float = ctx.get("hp_ratio", 1.0)
 	var enemy_dist: float = ctx.get("enemy_dist", -1.0)
 	var enemies_near: int = ctx.get("enemies_near", 0)
-	var item_dist: float = ctx.get("item_dist", -1.0)
-	var unarmed: bool = ctx.get("unarmed", false)
-	var collect_allowed: bool = ctx.get("collect_allowed", true)
+	var _item_dist: float = ctx.get("item_dist", -1.0)
 	var ally_missing_ratio: float = ctx.get("ally_missing_ratio", 0.0)
 	var ally_dist: float = ctx.get("ally_dist", -1.0)
-	var dodge_ready: bool = ctx.get("dodge_ready", true)
 
-	var aggression: float = w.get("aggression", 1.0)
-	var caution: float = w.get("caution", 1.0)
-	var greed: float = w.get("greed", 0.8)
-	var skill_use: float = w.get("skill_use", 1.0)
-	var support: float = w.get("support", 0.0)
+	var stance_value := clampf(float(w.get("stance", 0.0)), -1.0, 1.0)
+	var support_axis_value := clampf(float(w.get("support", 0.0)), -1.0, 1.0)
+	var aggression := 1.05 + stance_value * 0.85
+	var caution := 1.05 - stance_value * 0.85
+	# Cura sempre relevante para o Healer; suporte alto prioriza mais.
+	var support := 1.4 + support_axis_value * 0.9
 
 	var hurt := 1.0 - hp
 	var has_enemy := enemy_dist >= 0.0
@@ -375,22 +386,15 @@ static func compute_scores(ctx: Dictionary, w: Dictionary) -> Dictionary:
 	if hurt > 0.08:
 		recover = caution * hurt * (1.25 if not enemy_close else 0.15)
 
+	# Dash desativado na IA e coleta fora da decisão (moedas são
+	# absorvidas por proximidade, arma ninguém pega do chão).
 	var dodge := 0.0
-	if dodge_ready and has_enemy and enemy_dist < 70.0 and (hp < 0.65 or enemies_near >= 3):
-		dodge = skill_use * (0.9 + hurt + 0.25 * float(maxi(enemies_near - 1, 0)))
-
 	var collect := 0.0
-	if collect_allowed and item_dist >= 0.0:
-		collect = greed * clampf(1.1 - item_dist / 550.0, 0.1, 1.1)
-		if unarmed:
-			collect *= 1.7
-		if hp < 0.35:
-			collect *= 0.3
 
 	# Curar: prioridade do Healer quando há aliado machucado. Cai se o
 	# próprio Healer está quase morrendo (aí recuar/recuperar vence).
 	var heal := 0.0
-	if support > 0.0 and ally_dist >= 0.0 and ally_missing_ratio > 0.08:
+	if ally_dist >= 0.0 and ally_missing_ratio > 0.08:
 		heal = support * (0.6 + ally_missing_ratio * 1.6)
 		heal *= clampf(hp * 2.0, 0.25, 1.0)
 
@@ -418,6 +422,15 @@ func _decide() -> void:
 	# mais vizinhos dentro do raio da explosão, não o mais perto.
 	target_enemy = _best_cluster_enemy() if is_mage \
 		else _nearest_in_group(&"enemies", true)
+	# Postura de suporte: proteger aliado ameaçado vem antes do
+	# próprio alvo (front/egoísmo, support baixo, mantém o dele).
+	# Healer já protege curando, então não troca o alvo aqui.
+	_protect_ally = null
+	if support_axis > 0.25 and not is_healer:
+		var threat := _threat_to_ally()
+		if not threat.is_empty():
+			target_enemy = threat["enemy"]
+			_protect_ally = threat["ally"]
 	target_item = _nearest_in_group(&"items") if can_collect else null
 	target_ally = _most_needy_ally() if is_healer else null
 	var enemy_dist := -1.0
@@ -451,7 +464,7 @@ func _decide() -> void:
 		"ally_dist": ally_dist,
 		"ally_missing_ratio": ally_missing,
 	}
-	current_scores = compute_scores(ctx, weights)
+	current_scores = compute_scores(ctx, posture)
 	var action := best_action(current_scores)
 	if action != current_action:
 		current_action = action
@@ -513,6 +526,17 @@ func _execute(action: String, weapon: WeaponData, enemy_dist: float, item_dist: 
 				var range_limit := ranged_attack_range if ranged else melee_attack_range
 				if enemy_dist > range_limit:
 					_desired_move = to_enemy.normalized()
+					if not ranged and _protect_ally != null \
+							and _is_alive(_protect_ally):
+						# Warrior suporte: entra entre o inimigo e o
+						# aliado ameaçado em vez de ir direto ao alvo.
+						var ally_pos := _protect_ally.global_position
+						var guard_point := ally_pos + \
+							(target_enemy.global_position - ally_pos) \
+								.normalized() * 42.0
+						if body.global_position.distance_to(guard_point) > 24.0:
+							_desired_move = (guard_point
+								- body.global_position).normalized()
 				elif ranged and enemy_dist < ranged_preferred_distance * 0.6:
 					_desired_move = -to_enemy.normalized()
 				else:
@@ -529,19 +553,16 @@ func _execute(action: String, weapon: WeaponData, enemy_dist: float, item_dist: 
 				var ranged := weapon != null and weapon.range_type == WeaponData.RangeType.RANGED \
 					and not is_healer and not is_mage
 				if ranged and enemy_dist <= ranged_attack_range \
-						and weights.get("aggression", 1.0) > 0.05:
+						and stance > -0.9:
 					_try_attack(true)
 			else:
 				_desired_move = Vector2.ZERO
 		ACTION_DODGE:
+			# Dash desativado na IA por enquanto (28/12/2026): se esta
+			# ação aparecer, vira só recuo a pé, sem emitir skill.
 			if target_enemy:
-				var away := (body.global_position - target_enemy.global_position).normalized()
-				# Dash de desvio tem direção própria (fuga); a mira
-				# continua no inimigo, sem virar para trás.
-				_skill_dir = away
-				_desired_move = away
-				_dodge_timer = dodge_cooldown
-				skill.emit("dash")
+				_desired_move = (body.global_position
+					- target_enemy.global_position).normalized()
 		ACTION_COLLECT:
 			if target_item == null:
 				_desired_move = Vector2.ZERO
@@ -818,6 +839,40 @@ static func _is_alive(node: Node) -> bool:
 		return false
 	var health := node.get_node_or_null("HealthComponent") as HealthComponent
 	return health == null or health.alive
+
+## Ameaça a aliado: {enemy, ally} do aliado mais ferido (HP < 65%)
+## com inimigo vivo colado nele (< 120px, já atacando). Vazio se
+## ninguém está ameaçado. É o coração da postura de suporte.
+func _threat_to_ally() -> Dictionary:
+	var best: Dictionary = {}
+	var best_missing := 0.35
+	for node in get_tree().get_nodes_in_group(&"adventurers"):
+		if not is_instance_valid(node) or not (node is Node2D) \
+				or node == body or not _is_alive(node):
+			continue
+		var ally_health := node.get_node_or_null("HealthComponent") \
+			as HealthComponent
+		if ally_health == null:
+			continue
+		var missing := 1.0 - ally_health.hp_ratio()
+		if missing <= best_missing:
+			continue
+		var nearest_enemy: Node2D = null
+		var nearest_dist := 120.0
+		for enemy in get_tree().get_nodes_in_group(&"enemies"):
+			if not is_instance_valid(enemy) or not (enemy is Node2D) \
+					or not _is_alive(enemy):
+				continue
+			var dist := node.global_position.distance_to(
+				enemy.global_position)
+			if dist < nearest_dist and _can_perceive(enemy,
+					body.global_position.distance_to(enemy.global_position)):
+				nearest_dist = dist
+				nearest_enemy = enemy
+		if nearest_enemy != null:
+			best_missing = missing
+			best = {"enemy": nearest_enemy, "ally": node}
+	return best
 
 ## Aliado vivo mais necessitado: maior fração de HP faltando.
 func _most_needy_ally() -> Node2D:

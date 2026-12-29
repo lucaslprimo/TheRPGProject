@@ -19,6 +19,11 @@ var weights: Dictionary = {
 ## Começa com um aventureiro; o jogador adiciona mais no laboratório.
 var team_classes: Array[int] = [SkinManager.SkinHumanoid.ARCHER]
 
+## Modo de jogo escolhido no laboratório: 0 = Arena (waves),
+## 1 = Dungeon (exploração), -1 = ainda não escolhido (vale o
+## padrão da cena). Sobrevive ao reload entre expedições.
+var game_mode: int = -1
+
 var expedition_number: int = 0
 var total_kills: int = 0
 var last_result: Dictionary = {}

@@ -16,16 +16,19 @@ extends Node2D
 ## para utility AI. O modo manual continua sendo a cena DungeonMap
 ## rodada direto, com o mapa fixo e o spawner dela.
 ##
-## Cenário + waves (28/12/2026): neste modo o mapa fixo é
-## substituído pelo cenário gerado (DungeonGenerator), o spawner
-## fixo e o item de arma do cenário são removidos, e os inimigos vêm
-## em ondas crescentes. Cenário padrão por enquanto é a ARENA: uma
-## grande sala única com paredes no perímetro, time no centro e
-## inimigos entrando pelas bordas — para testar mecânicas
-## sem a dungeon aleatória. A dungeon procedural BSP (salas +
-## corredores por seed) continua no gerador: para voltar, mude
-## `scenario_mode` abaixo para PROCEDURAL (único lugar). A seed
-## aparece no laboratório/HUD/relatório nos dois modos.
+## Dois modos de jogo em paralelo (28/12/2026), escolhidos no
+## laboratório e guardados em ExpeditionState.game_mode:
+## - ARENA (waves, padrão): grande sala única, time no centro,
+##   inimigos entrando pelas bordas em ondas crescentes.
+## - DUNGEON (exploração): dungeon procedural BSP por seed, sem
+##   waves — inimigos guardam as salas, o time explora até coletar
+##   a relíquia na sala mais distante e volta ao portal na entrada
+##   para descer ao próximo andar (nova seed, mais inimigos).
+## Hordas não combinam com a dungeon aleatória (decisão do Lucas),
+## por isso são modos separados sobre o mesmo gerador/time/IA.
+## `scenario_mode` abaixo é só o padrão inicial da cena; quem manda
+## é a escolha do laboratório. A seed aparece no laboratório/HUD/
+## relatório nos dois modos.
 
 const DUNGEON_SCENE := "res://project/scenes/DungeonMap.tscn"
 const PLAYER_SCENE := "res://project/scenes/Player.tscn"
@@ -47,9 +50,20 @@ const WEIGHT_LABELS := {
 }
 
 enum ScenarioMode { ARENA, PROCEDURAL }
-## Cenário da expedição. ARENA = grande sala única (padrão atual,
-## testar mecânicas/waves). PROCEDURAL = dungeon BSP por seed.
+## Modo inicial da cena (o laboratório pode trocar; a escolha fica
+## em ExpeditionState.game_mode). ARENA = waves em sala única.
+## PROCEDURAL = dungeon de exploração (relíquia + portal + andares).
 @export var scenario_mode: ScenarioMode = ScenarioMode.ARENA
+
+## Balanceamento da dungeon, num lugar só: inimigos por andar =
+## base + por_membro * tamanho_do_time + crescimento * (andar - 1),
+## limitado ao teto. Composição (arco/machado) escala com o andar
+## igual às waves. Descer de andar cura esta fração do HP máximo.
+@export var dungeon_base_enemies: int = 4
+@export var dungeon_enemies_per_member: int = 2
+@export var dungeon_growth_per_floor: int = 2
+@export var dungeon_max_enemies: int = 30
+@export var dungeon_floor_heal_ratio: float = 0.3
 
 ## Piso de resgate mínimo; o piso real é max(isto, 10% do HP da classe).
 @export var rescue_floor_hp: int = 15
@@ -100,6 +114,25 @@ var _waves_completed: int = 0
 var _wave_pause_left: float = 0.0
 var _route_refresh_left: float = 0.0
 var _wave_rng := RandomNumberGenerator.new()
+
+## Estado do modo Dungeon Exploração: andar atual, objetivo
+## (relíquia -> portal na entrada) e nós visuais dos dois.
+var _floor: int = 1
+var _floors_completed: int = 0
+var _relic_room: int = -1
+var _relic_node: Node2D
+var _portal_node: Node2D
+var _relic_collected: bool = false
+var _objective_point: Vector2 = Vector2.ZERO
+var _objective_room: int = -1
+var _pulse_time: float = 0.0
+
+## Modo dungeon ativo? A escolha do laboratório (ExpeditionState)
+## manda; scenario_mode da cena é só o padrão antes da 1ª escolha.
+func _is_dungeon_mode() -> bool:
+	if ExpeditionState.game_mode >= 0:
+		return ExpeditionState.game_mode == 1
+	return scenario_mode == ScenarioMode.PROCEDURAL
 
 var _lab_panel: PanelContainer
 var _lab_result: Label
@@ -152,7 +185,7 @@ func _setup_scenario() -> void:
 		if ExpeditionState.forced_seed != 0 else randi()
 	ExpeditionState.last_seed = _dungeon_seed
 	_generator = DungeonGenerator.new()
-	if scenario_mode == ScenarioMode.PROCEDURAL:
+	if _is_dungeon_mode():
 		_generator.generate(_dungeon_seed)
 	else:
 		_generator.generate_arena(_dungeon_seed)
@@ -237,8 +270,10 @@ func _spawn_member(class_id: int, existing: CharacterBody2D = null) -> Dictionar
 	member_brain.setup(body, health,
 		body.get_node("EquipmentCtrl") as EquipmentController)
 	if _generator and not _generator.is_arena:
-		# Exploração por salas só na dungeon procedural; na arena o
-		# líder fica na posição inicial (home) e o time mantém formação.
+		# Dungeon: exploração por salas + percepção com linha de
+		# visão + objetivo do andar (relíquia/portal, atualizado
+		# pelo manager). Na arena nada disso: líder aguarda no lugar.
+		member_brain.dungeon_mode = true
 		for room in _generator.rooms.size():
 			member_brain.explore_points.append(
 				_generator.room_center_world(room))
@@ -352,7 +387,10 @@ func _process(delta: float) -> void:
 		_expedition_time += delta
 		_track_enemies()
 		_clamp_members_to_scenario()
-		_update_waves(delta)
+		if _is_dungeon_mode():
+			_update_dungeon(delta)
+		else:
+			_update_waves(delta)
 		_update_camera()
 		_update_hud()
 
@@ -400,6 +438,9 @@ func _start_expedition() -> void:
 	_wave = 0
 	_waves_completed = 0
 	_wave_pause_left = 0.0
+	_floor = 1
+	_floors_completed = 0
+	_relic_collected = false
 	_known_enemies.clear()
 	_wave_rng.seed = _dungeon_seed * 7919 + 13
 	_ending = false
@@ -413,7 +454,11 @@ func _start_expedition() -> void:
 	_rebuild_team_rows()
 	Engine.time_scale = ExpeditionState.game_speed
 	get_tree().paused = false
-	_begin_next_wave()
+	if _is_dungeon_mode():
+		_setup_floor()
+		_show_banner("Andar 1 — encontre a relíquia", 3.0)
+	else:
+		_begin_next_wave()
 
 ## Pede o fim da expedição. O resgate pode acontecer dentro de um
 ## callback de física (hitbox -> dano -> rescue_requested), e remover
@@ -448,6 +493,9 @@ func _finish_expedition(reason: String) -> void:
 		"team_hp": ", ".join(hp_parts),
 		"waves_completed": _waves_completed,
 		"wave_reached": _wave,
+		"mode": "dungeon" if _is_dungeon_mode() else "arena",
+		"floors_completed": _floors_completed,
+		"floor_reached": _floor,
 		"seed": _dungeon_seed,
 	}
 	Engine.time_scale = 1.0
@@ -460,12 +508,18 @@ func _show_game_over(reason: String) -> void:
 	if _banner:
 		_banner.visible = false
 	var r := ExpeditionState.last_result
-	_gameover_result.text = "%s.\n\nTempo: %ds   Abates: %d   Resgatados: %d/%d\nOndas completadas: %d (chegou na %d)   Seed: %d\n%s\nTotal de abates: %d" % [
+	var progress := "Andares completados: %d (chegou no %d)" % [
+			int(r.get("floors_completed", 0)),
+			int(r.get("floor_reached", 1))] \
+		if r.get("mode", "arena") == "dungeon" else \
+		"Ondas completadas: %d (chegou na %d)" % [
+			int(r.get("waves_completed", 0)),
+			int(r.get("wave_reached", 0))]
+	_gameover_result.text = "%s.\n\nTempo: %ds   Abates: %d   Resgatados: %d/%d\n%s   Seed: %d\n%s\nTotal de abates: %d" % [
 		_reason_text(reason).capitalize(),
 		int(r.get("time", 0.0)), int(r.get("kills", 0)),
 		int(r.get("rescued", 0)), int(r.get("team_size", members.size())),
-		int(r.get("waves_completed", 0)), int(r.get("wave_reached", 0)),
-		int(r.get("seed", 0)), r.get("team_hp", ""),
+		progress, int(r.get("seed", 0)), r.get("team_hp", ""),
 		ExpeditionState.total_kills]
 	_gameover_panel.visible = true
 	get_tree().paused = true
@@ -585,9 +639,6 @@ func _begin_next_wave() -> void:
 ## rota de sala em sala. Configurado antes de entrar na árvore,
 ## igual aos membros do time.
 func _spawn_wave_enemy(index: int, wave_count: int) -> void:
-	var enemy := (load(ENEMY_SCENE) as PackedScene).instantiate() \
-		as CharacterBody2D
-	enemy.name = "Wave%dEnemy%d" % [_wave, index + 1]
 	var spawn_cells := _generator.enemy_spawn_cells
 	# Espalha pela lista ordenada do mais longe ao mais perto: a onda
 	# chega em levas em vez de todo mundo atravessar o mapa junto.
@@ -595,27 +646,39 @@ func _spawn_wave_enemy(index: int, wave_count: int) -> void:
 		/ maxi(1, wave_count)) % maxi(1, spawn_cells.size())
 	var cell: Vector2i = spawn_cells[cell_index] \
 		if not spawn_cells.is_empty() else _generator.team_spawn_cell
-	enemy.global_position = _generator.cell_to_world(cell) + Vector2(
+	var pos := _generator.cell_to_world(cell) + Vector2(
 		_wave_rng.randf_range(-20.0, 20.0),
 		_wave_rng.randf_range(-20.0, 20.0))
+	_spawn_enemy(pos, _enemy_weapon(_wave), true,
+		"Wave%dEnemy%d" % [_wave, index + 1])
+
+## Spawn de inimigo compartilhado: waves (já caçando o time) e
+## guardiões de sala da dungeon (só reagem pelo awareness).
+func _spawn_enemy(pos: Vector2, weapon: WeaponData,
+		always_target: bool, enemy_name: String) -> CharacterBody2D:
+	var enemy := (load(ENEMY_SCENE) as PackedScene).instantiate() \
+		as CharacterBody2D
+	enemy.name = enemy_name
+	enemy.global_position = pos
 	enemy.selected_skin = _wave_rng.randi_range(1, 5)
-	var weapon := _wave_weapon()
 	var main_controller := enemy.get_node("MainController") as MainController
 	main_controller.starting_weapon_primary = weapon
 	main_controller.starting_weapon_secondary = weapon
 	var ai := enemy.get_node("EnemyAIComponenent") as EnemyAIComponenent
 	ai.attack_type = weapon.range_type
-	ai.always_target_player = true
-	ai.forced_target = hero
+	ai.always_target_player = always_target
+	ai.forced_target = hero if always_target else null
 	_live.add_child(enemy)
+	return enemy
 
-func _wave_weapon() -> WeaponData:
+## Composição por nível (onda ou andar): arco e machado sobem devagar.
+func _enemy_weapon(level: int) -> WeaponData:
 	var ranged_ratio := minf(wave_ranged_ratio_max,
-		wave_ranged_ratio_start + wave_ranged_ratio_growth * (_wave - 1))
+		wave_ranged_ratio_start + wave_ranged_ratio_growth * (level - 1))
 	if _wave_rng.randf() < ranged_ratio:
 		return load(ENEMY_WEAPONS["bow"])
 	var axe_ratio := minf(wave_axe_ratio_max,
-		wave_axe_ratio_start + wave_axe_ratio_growth * (_wave - 1))
+		wave_axe_ratio_start + wave_axe_ratio_growth * (level - 1))
 	return load(ENEMY_WEAPONS["axe" if _wave_rng.randf() < axe_ratio
 		else "sword"])
 
@@ -628,6 +691,10 @@ func _refresh_enemy_routes() -> void:
 		var ai := enemy.get_node_or_null("EnemyAIComponenent") \
 			as EnemyAIComponenent
 		if ai == null:
+			continue
+		if _is_dungeon_mode() and ai.target == null:
+			# Guardião sem alvo: fica na sala dele, sem rota.
+			ai.route_points = []
 			continue
 		var target := _nearest_alive_member(enemy.global_position)
 		if target == null or _generator.is_arena:
@@ -664,7 +731,278 @@ func _show_banner(text: String, seconds: float) -> void:
 	_banner.visible = true
 	_banner_left = seconds
 
+# --- Modo Dungeon Exploração ---
+#
+# Loop do andar: explorar a dungeon procedural, coletar a relíquia
+# na sala mais distante da entrada, voltar ao portal que abre na
+# sala de entrada e descer ao próximo andar (nova seed, mais
+# inimigos, cura parcial). Matar todos NÃO é obrigatório: inimigos
+# guardam as salas (awareness) e o time se defende no caminho.
+
+## Quantos guardiões o andar tem para um time deste tamanho.
+func dungeon_enemy_count(floor_number: int, team_size: int) -> int:
+	return mini(dungeon_max_enemies, dungeon_base_enemies
+		+ dungeon_enemies_per_member * team_size
+		+ dungeon_growth_per_floor * maxi(0, floor_number - 1))
+
+## Monta o andar atual sobre o mapa já gerado: relíquia na sala mais
+## distante (BFS) da entrada e guardiões distribuídos pelas outras
+## salas (a da relíquia ganha guarda extra).
+func _setup_floor() -> void:
+	_relic_collected = false
+	if _portal_node and is_instance_valid(_portal_node):
+		_portal_node.queue_free()
+	_portal_node = null
+	if _relic_node and is_instance_valid(_relic_node):
+		_relic_node.queue_free()
+	_relic_room = _farthest_room()
+	_relic_node = _make_relic_node()
+	_relic_node.global_position = _generator.room_center_world(_relic_room)
+	_live.add_child(_relic_node)
+	_spawn_floor_enemies()
+	_set_objective(_relic_node.global_position, _relic_room)
+	_refresh_enemy_routes()
+
+func _farthest_room() -> int:
+	var dist := _generator.bfs_distances(_generator.team_spawn_cell)
+	var best := _generator.team_room
+	var best_dist := -1
+	for i in _generator.rooms.size():
+		if i == _generator.team_room:
+			continue
+		var center := _generator.rooms[i].position \
+			+ _generator.rooms[i].size / 2
+		var d := int(dist.get(center, 0))
+		if d > best_dist:
+			best_dist = d
+			best = i
+	return best
+
+func _spawn_floor_enemies() -> void:
+	var count := dungeon_enemy_count(_floor, members.size())
+	# Salas guardáveis: todas menos a entrada, da mais distante para
+	# a mais perto; round-robin para espalhar, com 2 extras na sala
+	# da relíquia (o objetivo é guardado).
+	var dist := _generator.bfs_distances(_generator.team_spawn_cell)
+	var guard_rooms: Array[int] = []
+	for i in _generator.rooms.size():
+		if i != _generator.team_room:
+			guard_rooms.append(i)
+	guard_rooms.sort_custom(func(a: int, b: int) -> bool:
+		var ca := _generator.rooms[a].position + _generator.rooms[a].size / 2
+		var cb := _generator.rooms[b].position + _generator.rooms[b].size / 2
+		return int(dist.get(ca, 0)) > int(dist.get(cb, 0)))
+	if guard_rooms.is_empty():
+		return
+	for i in count:
+		var room := _relic_room if i < 2 else \
+			guard_rooms[i % guard_rooms.size()]
+		var rect := _generator.rooms[room]
+		var cell := Vector2i(
+			_wave_rng.randi_range(rect.position.x + 2,
+				rect.position.x + rect.size.x - 3),
+			_wave_rng.randi_range(rect.position.y + 2,
+				rect.position.y + rect.size.y - 3))
+		_spawn_enemy(_generator.cell_to_world(cell),
+			_enemy_weapon(_floor), false,
+			"Floor%dGuard%d" % [_floor, i + 1])
+
+## Objetivo atual para os cérebros: ponto + rota de salas a partir
+## da sala do líder (recalculada no refresh periódico).
+func _set_objective(point: Vector2, room: int) -> void:
+	_objective_point = point
+	_objective_room = room
+	_refresh_objective_routes()
+
+func _refresh_objective_routes() -> void:
+	if not _is_dungeon_mode() or _objective_room < 0:
+		return
+	var leader := _leader_member()
+	if leader.is_empty():
+		return
+	var leader_body := leader["body"] as Node2D
+	var points := _generator.room_route_points(
+		_generator.room_at_world(leader_body.global_position),
+		_objective_room)
+	while points.size() > 1 and leader_body.global_position.distance_to(
+			points[1]) < leader_body.global_position.distance_to(points[0]):
+		points.pop_front()
+	for member in members:
+		var member_brain := member["brain"] as HeroBrain
+		member_brain.has_objective = true
+		member_brain.objective_point = _objective_point
+		member_brain.objective_route = points.duplicate()
+
+func _leader_member() -> Dictionary:
+	for member in members:
+		if not member["rescued"] \
+				and (member["brain"] as HeroBrain).is_leader:
+			return member
+	for member in members:
+		if not member["rescued"]:
+			return member
+	return {}
+
+func _objective_text() -> String:
+	return "Volte ao portal" if _relic_collected else "Encontre a relíquia"
+
+func _update_dungeon(delta: float) -> void:
+	if _ending:
+		return
+	_pulse_time += delta
+	_route_refresh_left -= delta
+	if _route_refresh_left <= 0.0:
+		_route_refresh_left = 1.5
+		_refresh_enemy_routes()
+		_refresh_objective_routes()
+	_pulse_objective_nodes()
+	# Coleta da relíquia / chegada ao portal: qualquer membro vivo
+	# encostando resolve (o time anda junto, quem chegar primeiro).
+	for member in members:
+		if member["rescued"]:
+			continue
+		var pos := (member["body"] as Node2D).global_position
+		if not _relic_collected and _relic_node \
+				and pos.distance_to(_relic_node.global_position) < 30.0:
+			_collect_relic()
+			break
+		if _relic_collected and _portal_node \
+				and pos.distance_to(_portal_node.global_position) < 34.0:
+			_advance_floor()
+			break
+
+func _collect_relic() -> void:
+	_relic_collected = true
+	if _relic_node and is_instance_valid(_relic_node):
+		_relic_node.queue_free()
+	_relic_node = null
+	# Portal abre na sala de entrada: voltar pelo caminho explorado
+	# (com os guardiões que restaram) é metade do loop do andar.
+	_portal_node = _make_portal_node()
+	_portal_node.global_position = _generator.team_spawn_world()
+	_live.add_child(_portal_node)
+	_set_objective(_portal_node.global_position, _generator.team_room)
+	_show_banner("Relíquia coletada! Volte ao portal", 3.0)
+
+## Desce ao próximo andar: nova seed/mapa, time de volta à entrada
+## em formação, cura parcial, guardiões e relíquia novos. HP e
+## composição persistem; corpos/projéteis do andar anterior somem.
+func _advance_floor() -> void:
+	_floors_completed += 1
+	_floor += 1
+	_dungeon_seed = _dungeon_seed * 31 + _floor * 100003
+	ExpeditionState.last_seed = _dungeon_seed
+	_wave_rng.seed = _dungeon_seed * 7919 + 13
+	_clear_floor_entities()
+	_generator.generate(_dungeon_seed)
+	_generator.paint(
+		_dungeon.get_node("Floor") as TileMapLayer,
+		_dungeon.get_node("Walls") as TileMapLayer)
+	_spawn_origin = _generator.team_spawn_world()
+	for member in members:
+		var member_brain := member["brain"] as HeroBrain
+		member_brain.set_active(false)
+		member_brain.explore_points.clear()
+		for room in _generator.rooms.size():
+			member_brain.explore_points.append(
+				_generator.room_center_world(room))
+		member_brain.target_enemy = null
+		if not member["rescued"]:
+			var health := member["health"] as HealthComponent
+			health.current_hp = mini(health.max_hp, health.current_hp
+				+ int(health.max_hp * dungeon_floor_heal_ratio))
+	_reposition_formation()
+	_assign_team_roles()
+	for member in members:
+		if not member["rescued"]:
+			(member["brain"] as HeroBrain).set_active(true)
+	var camera := _dungeon.get_node_or_null("Camera2D") as Camera2D
+	if camera:
+		camera.global_position = _spawn_origin
+	_setup_floor()
+	_show_banner("Andar %d — encontre a relíquia" % _floor, 3.0)
+
+func _clear_floor_entities() -> void:
+	for enemy in get_tree().get_nodes_in_group(&"enemies"):
+		enemy.queue_free()
+	for enemy in _known_enemies.keys():
+		if is_instance_valid(enemy):
+			(enemy as Node).queue_free()
+	_known_enemies.clear()
+	# Projéteis vivem na raiz da árvore (ShootingComponent).
+	for child in get_tree().root.get_children():
+		if child.get_node_or_null("ProjectileComponent") != null:
+			child.queue_free()
+
+## Relíquia: gema roxa do pack sobre círculo mágico, pulsando acima
+## dos sprites para o jogador enxergar o objetivo de longe.
+func _make_relic_node() -> Node2D:
+	var node := Node2D.new()
+	node.name = "Relic"
+	node.z_index = 40
+	var glow := Sprite2D.new()
+	glow.texture = load("res://project/assets/Magic/Circle/SpriteSheetWhite.png")
+	glow.hframes = 4
+	glow.scale = Vector2(1.6, 1.6)
+	glow.modulate = Color(0.75, 0.45, 1.0, 0.85)
+	node.add_child(glow)
+	var gem := Sprite2D.new()
+	gem.name = "Gem"
+	gem.texture = load("res://project/assets/Resource/GemPurple.png")
+	gem.scale = Vector2(2.2, 2.2)
+	gem.position.y = -8.0
+	node.add_child(gem)
+	return node
+
+## Portal de saída: círculo mágico grande girando/pulsando.
+func _make_portal_node() -> Node2D:
+	var node := Node2D.new()
+	node.name = "Portal"
+	node.z_index = 40
+	var circle := Sprite2D.new()
+	circle.name = "Circle"
+	circle.texture = load(
+		"res://project/assets/Magic/Circle/SpriteSheetSpark.png")
+	circle.hframes = 6
+	circle.scale = Vector2(2.6, 2.6)
+	circle.modulate = Color(0.55, 0.85, 1.0, 0.95)
+	node.add_child(circle)
+	var aura := Sprite2D.new()
+	aura.texture = load("res://project/assets/Magic/Aura/SpriteSheet.png")
+	aura.hframes = 5
+	aura.scale = Vector2(1.8, 1.8)
+	aura.modulate = Color(0.55, 0.85, 1.0, 0.7)
+	node.add_child(aura)
+	return node
+
+func _pulse_objective_nodes() -> void:
+	var pulse := 1.0 + 0.12 * sin(_pulse_time * 3.2)
+	if _relic_node and is_instance_valid(_relic_node):
+		var gem := _relic_node.get_node_or_null("Gem") as Sprite2D
+		if gem:
+			gem.scale = Vector2.ONE * 2.2 * pulse
+			gem.position.y = -8.0 + 3.0 * sin(_pulse_time * 2.4)
+	if _portal_node and is_instance_valid(_portal_node):
+		var circle := _portal_node.get_node_or_null("Circle") as Sprite2D
+		if circle:
+			circle.rotation += 0.02
+			circle.scale = Vector2.ONE * 2.6 * pulse
+
 # --- Montar o time no laboratório ---
+
+## Troca o modo no laboratório: guarda a escolha e recarrega a cena
+## (o cenário é gerado no _enter_tree; time e modo sobrevivem no
+## ExpeditionState, e o laboratório reabre já no modo novo).
+func _choose_game_mode(mode: int) -> void:
+	if (mode == 1) == _is_dungeon_mode():
+		return
+	ExpeditionState.game_mode = mode
+	Engine.time_scale = 1.0
+	get_tree().paused = false
+	if get_tree().current_scene != null:
+		get_tree().reload_current_scene()
+	else:
+		_show_lab()
 
 func _add_to_team(class_id: int) -> void:
 	if members.size() >= AdventurerClass.MAX_TEAM_SIZE:
@@ -717,6 +1055,19 @@ func _build_ui() -> void:
 	_lab_result = _make_label(lab_box, "", 17)
 	_lab_result.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_lab_team_label = _make_label(lab_box, "", 19)
+	var mode_row := HBoxContainer.new()
+	mode_row.add_theme_constant_override("separation", 8)
+	lab_box.add_child(mode_row)
+	for mode in [0, 1]:
+		var mode_button := Button.new()
+		mode_button.text = "%s%s" % [
+			"▶ " if (mode == 1) == _is_dungeon_mode() else "",
+			"Dungeon (exploração)" if mode == 1 else "Arena (waves)"]
+		mode_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		mode_button.custom_minimum_size = Vector2(0, 40)
+		mode_button.pressed.connect(
+			func() -> void: _choose_game_mode(mode))
+		mode_row.add_child(mode_button)
 	for class_id in AdventurerClass.DEFINITIONS:
 		_make_class_row(lab_box, class_id)
 	var send := Button.new()
@@ -933,21 +1284,28 @@ func _show_lab() -> void:
 	_refresh_lab_team()
 	get_tree().paused = true
 	if ExpeditionState.last_result.is_empty():
-		_lab_result.text = "Monte seu time de aventureiros e envie para a dungeon. Cada classe já nasce equipada e com comportamento próprio. Quem estiver prestes a morrer é teleportado de volta individualmente.\n%s, inimigos em ondas crescentes." % [
-			"Arena: grande sala única, time no centro, inimigos entrando pelas bordas" \
-				if scenario_mode == ScenarioMode.ARENA else \
-				"Dungeon procedural nova a cada expedição (seed %d)" % _dungeon_seed]
+		_lab_result.text = "Monte seu time de aventureiros e envie para a dungeon. Cada classe já nasce equipada e com comportamento próprio. Quem estiver prestes a morrer é teleportado de volta individualmente.\n%s (seed %d)." % [
+			"Dungeon: explore, colete a relíquia na sala mais distante e volte ao portal para descer de andar" \
+				if _is_dungeon_mode() else \
+				"Arena: grande sala única, time no centro, inimigos em ondas crescentes pelas bordas",
+			_dungeon_seed]
 	else:
 		var r := ExpeditionState.last_result
 		var reason_text := _reason_text(str(r.get("reason", "")))
-		_lab_result.text = "Expedição %d encerrada: %s.\nTempo: %ds   Abates: %d   Resgatados: %d/%d\nOndas completadas: %d (chegou na %d)   Seed: %d\n%s\nTotal de abates: %d\nPróxima dungeon: seed %d" % [
+		var progress := "Andares completados: %d (chegou no %d)" % [
+				int(r.get("floors_completed", 0)),
+				int(r.get("floor_reached", 1))] \
+			if r.get("mode", "arena") == "dungeon" else \
+			"Ondas completadas: %d (chegou na %d)" % [
+				int(r.get("waves_completed", 0)),
+				int(r.get("wave_reached", 0))]
+		_lab_result.text = "Expedição %d encerrada: %s.\nTempo: %ds   Abates: %d   Resgatados: %d/%d\n%s   Seed: %d\n%s\nTotal de abates: %d\nPróxima: %s (seed %d)" % [
 			ExpeditionState.expedition_number, reason_text,
 			int(r.get("time", 0.0)), int(r.get("kills", 0)),
 			int(r.get("rescued", 0)), int(r.get("team_size", members.size())),
-			int(r.get("waves_completed", 0)), int(r.get("wave_reached", 0)),
-			int(r.get("seed", 0)),
+			progress, int(r.get("seed", 0)),
 			r.get("team_hp", ""), ExpeditionState.total_kills,
-			_dungeon_seed]
+			"Dungeon" if _is_dungeon_mode() else "Arena", _dungeon_seed]
 
 func _update_hud() -> void:
 	_update_team_rows()
@@ -957,5 +1315,10 @@ func _update_hud() -> void:
 		members[selected_index]["label"] if selected_index < members.size() else "?",
 		HeroBrain.ACTION_LABELS.get(brain.current_action, brain.current_action),
 		" (castando)" if brain.is_casting else ""]
-	_hud_status.text = "Onda %d   Inimigos: %d   Abates: %d   %ds" % [
-		_wave, _alive_enemy_count(), _kills, int(_expedition_time)]
+	if _is_dungeon_mode():
+		_hud_status.text = "Andar %d   %s\nInimigos: %d   Abates: %d   %ds" % [
+			_floor, _objective_text(), _alive_enemy_count(), _kills,
+			int(_expedition_time)]
+	else:
+		_hud_status.text = "Onda %d   Inimigos: %d   Abates: %d   %ds" % [
+			_wave, _alive_enemy_count(), _kills, int(_expedition_time)]

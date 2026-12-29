@@ -30,7 +30,9 @@ static func flash_color(_sprite: Sprite2D, color: Color, time := 0.25):
 	await _sprite.get_tree().create_timer(time).timeout
 	if is_instance_valid(_sprite) \
 			and int(_sprite.get_meta(&"flash_token", 0)) == token:
-		_sprite.modulate = Color.WHITE
+		# Restaura a cor base do sprite (boss tem tint próprio;
+		# sem meta, branco como sempre foi).
+		_sprite.modulate = _sprite.get_meta(&"base_modulate", Color.WHITE)
 
 
 static func shake(_sprite:Sprite2D, intensity := 1.0,time := 0.1):

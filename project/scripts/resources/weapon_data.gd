@@ -41,3 +41,5 @@ enum WeaponType {
 ## cheio e os outros inimigos dentro do raio tomam a fração abaixo.
 @export var projectile_aoe_radius: float = 0.0
 @export var projectile_aoe_damage_ratio: float = 0.5
+## Escala visual/colisão do projétil (boss lançador usa projétil grande).
+@export var projectile_scale: float = 1.0

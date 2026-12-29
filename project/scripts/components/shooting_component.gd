@@ -26,6 +26,7 @@ var fx_frames: int = 1
 ## Explosão em área do projétil (vem da WeaponData; 0 = alvo único).
 var aoe_radius: float = 0.0
 var aoe_damage_ratio: float = 0.5
+var projectile_scale: float = 1.0
 
 var is_aiming = false
 
@@ -66,6 +67,7 @@ func fire(direction: Vector2):
 
 	if (projectile):
 		var p_instance = projectile.instantiate()
+		p_instance.scale = Vector2.ONE * projectile_scale
 		p_instance.global_position = shooting_point.global_position
 		p_instance.rotation = final_direction.angle()
 		var projcp: ProjectileComponent = p_instance.get_node("ProjectileComponent")

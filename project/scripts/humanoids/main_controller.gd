@@ -68,6 +68,7 @@ func _equip_weapon(_weapon: WeaponData):
 			rangedcp.fx_frames = _weapon.projectile_fx_frames
 			rangedcp.aoe_radius = _weapon.projectile_aoe_radius
 			rangedcp.aoe_damage_ratio = _weapon.projectile_aoe_damage_ratio
+			rangedcp.projectile_scale = _weapon.projectile_scale
 	
 	if player_ui:
 		player_ui.update_primary_slot(_weapon)

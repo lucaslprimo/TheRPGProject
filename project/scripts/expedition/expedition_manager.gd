@@ -66,6 +66,24 @@ enum ScenarioMode { ARENA, PROCEDURAL }
 @export var dungeon_max_enemies: int = 30
 @export var dungeon_floor_heal_ratio: float = 0.3
 
+## Boss da relíquia (28/12/2026): guarda a sala da relíquia e só
+## depois de morto o baú/relíquia libera e o portal pode abrir.
+## Tipo randomizado por andar: melee de dano alto ou lançador de
+## projétil grande em área. HP/dano sobem por andar.
+## Assets de boss do Lucas ainda não chegaram: por enquanto usa
+## skins existentes maiores com tint distinto. Quando os assets
+## subirem, trocar BOSS_SKINS/BOSS_TINTS aqui, num lugar só.
+const BOSS_SKINS: Array[int] = [4, 5, 3]
+const BOSS_TINTS: Array[Color] = [
+	Color(1.0, 0.55, 0.5), Color(0.75, 0.6, 1.0), Color(0.6, 1.0, 0.7)]
+@export var boss_base_hp: int = 650
+@export var boss_hp_per_floor: int = 180
+@export var boss_melee_damage: int = 55
+@export var boss_melee_damage_per_floor: int = 6
+@export var boss_ranged_damage: int = 45
+@export var boss_ranged_damage_per_floor: int = 5
+@export var boss_scale: float = 1.7
+
 ## Piso de resgate mínimo; o piso real é max(isto, 10% do HP da classe).
 @export var rescue_floor_hp: int = 15
 @export var hero_regen_delay: float = 4.0
@@ -124,6 +142,11 @@ var _relic_room: int = -1
 var _relic_node: Node2D
 var _portal_node: Node2D
 var _relic_collected: bool = false
+## Boss do andar: nó, tipo ("melee"/"ranged") e se já caiu.
+## Relíquia só é coletável com _boss_defeated.
+var _boss_node: CharacterBody2D
+var _boss_type: String = ""
+var _boss_defeated: bool = false
 var _objective_point: Vector2 = Vector2.ZERO
 var _objective_room: int = -1
 var _pulse_time: float = 0.0
@@ -455,7 +478,7 @@ func _start_expedition() -> void:
 	get_tree().paused = false
 	if _is_dungeon_mode():
 		_setup_floor()
-		_show_banner("Andar 1 — encontre a relíquia", 3.0)
+		_show_banner("Andar 1 — derrote o boss", 3.0)
 	else:
 		_begin_next_wave()
 
@@ -654,12 +677,14 @@ func _spawn_wave_enemy(index: int, wave_count: int) -> void:
 ## Spawn de inimigo compartilhado: waves (já caçando o time) e
 ## guardiões de sala da dungeon (só reagem pelo awareness).
 func _spawn_enemy(pos: Vector2, weapon: WeaponData,
-		always_target: bool, enemy_name: String) -> CharacterBody2D:
+		always_target: bool, enemy_name: String,
+		skin_override: int = 0) -> CharacterBody2D:
 	var enemy := (load(ENEMY_SCENE) as PackedScene).instantiate() \
 		as CharacterBody2D
 	enemy.name = enemy_name
 	enemy.global_position = pos
-	enemy.selected_skin = _wave_rng.randi_range(1, 5)
+	enemy.selected_skin = skin_override if skin_override > 0 \
+		else _wave_rng.randi_range(1, 5)
 	var main_controller := enemy.get_node("MainController") as MainController
 	main_controller.starting_weapon_primary = weapon
 	main_controller.starting_weapon_secondary = weapon
@@ -759,6 +784,9 @@ func _setup_floor() -> void:
 	_relic_node.global_position = _generator.room_center_world(_relic_room)
 	_live.add_child(_relic_node)
 	_spawn_floor_enemies()
+	_spawn_boss()
+	# Relíquia trancada até o boss cair: visual apagado/cinza.
+	_relic_node.modulate = Color(0.45, 0.45, 0.5, 0.8)
 	_set_objective(_relic_node.global_position, _relic_room)
 	_refresh_enemy_routes()
 
@@ -843,7 +871,53 @@ func _leader_member() -> Dictionary:
 	return {}
 
 func _objective_text() -> String:
-	return "Volte ao portal" if _relic_collected else "Encontre a relíquia"
+	if _relic_collected:
+		return "Volte ao portal"
+	return "Pegue a relíquia" if _boss_defeated else "Derrote o boss"
+
+## HP do boss no andar (puro/testável).
+func boss_hp(floor_number: int) -> int:
+	return boss_base_hp + boss_hp_per_floor * maxi(0, floor_number - 1)
+
+## Boss guardando a sala da relíquia: tipo sorteado por andar,
+## maior e com tint distinto, HP/dano escalando com o andar.
+## Como os guardiões, só reage pelo awareness (não caça de longe).
+func _spawn_boss() -> void:
+	_boss_defeated = false
+	_boss_type = "ranged" if _wave_rng.randf() < 0.5 else "melee"
+	var weapon: WeaponData
+	if _boss_type == "ranged":
+		weapon = (load("res://project/resources/weapons/mage_wand.tres")
+			as WeaponData).duplicate()
+		weapon.damage = boss_ranged_damage \
+			+ boss_ranged_damage_per_floor * (_floor - 1)
+		weapon.projectile_scale = 2.2 # projétil grande
+		weapon.projectile_aoe_radius = 64.0
+		weapon.projectile_fx_color = Color(1.0, 0.5, 0.3)
+	else:
+		weapon = (load(ENEMY_WEAPONS["axe"]) as WeaponData).duplicate()
+		weapon.damage = boss_melee_damage \
+			+ boss_melee_damage_per_floor * (_floor - 1)
+	var skin_index := _wave_rng.randi_range(0, BOSS_SKINS.size() - 1)
+	var center := _generator.room_center_world(_relic_room)
+	_boss_node = _spawn_enemy(center + Vector2(0, 36), weapon, false,
+		"Floor%dBoss" % _floor, BOSS_SKINS[skin_index])
+	_boss_node.scale = Vector2.ONE * boss_scale
+	_boss_node.add_to_group(&"boss")
+	var health := _boss_node.get_node("HealthComponent") as HealthComponent
+	health.max_hp = boss_hp(_floor)
+	health.current_hp = health.max_hp
+	var skin := _boss_node.get_node_or_null("Skin") as Sprite2D
+	if skin:
+		skin.modulate = BOSS_TINTS[skin_index]
+		skin.set_meta(&"base_modulate", BOSS_TINTS[skin_index])
+	health.died.connect(_on_boss_died)
+
+func _on_boss_died() -> void:
+	_boss_defeated = true
+	if _relic_node and is_instance_valid(_relic_node):
+		_relic_node.modulate = Color.WHITE
+	_show_banner("Boss derrotado! Pegue a relíquia", 3.0)
 
 func _update_dungeon(delta: float) -> void:
 	if _ending:
@@ -861,7 +935,7 @@ func _update_dungeon(delta: float) -> void:
 		if member["rescued"]:
 			continue
 		var pos := (member["body"] as Node2D).global_position
-		if not _relic_collected and _relic_node \
+		if _boss_defeated and not _relic_collected and _relic_node \
 				and pos.distance_to(_relic_node.global_position) < 30.0:
 			_collect_relic()
 			break
@@ -919,9 +993,12 @@ func _advance_floor() -> void:
 	if camera:
 		camera.global_position = _spawn_origin
 	_setup_floor()
-	_show_banner("Andar %d — encontre a relíquia" % _floor, 3.0)
+	_show_banner("Andar %d — derrote o boss" % _floor, 3.0)
 
 func _clear_floor_entities() -> void:
+	_boss_node = null
+	_boss_type = ""
+	_boss_defeated = false
 	for enemy in get_tree().get_nodes_in_group(&"enemies"):
 		enemy.queue_free()
 	for enemy in _known_enemies.keys():
@@ -1255,7 +1332,7 @@ func _show_lab() -> void:
 	get_tree().paused = true
 	if ExpeditionState.last_result.is_empty():
 		_lab_result.text = "Seu time fixo de quatro aventureiros já nasce equipado. Ajuste a postura de cada um e envie para a dungeon. Quem estiver prestes a morrer é teleportado de volta individualmente.\n%s (seed %d)." % [
-			"Dungeon: explore, colete a relíquia na sala mais distante e volte ao portal para descer de andar" \
+			"Dungeon: explore, derrote o boss da sala da relíquia, pegue a relíquia e volte ao portal para descer de andar" \
 				if _is_dungeon_mode() else \
 				"Arena: grande sala única, time no centro, inimigos em ondas crescentes pelas bordas",
 			_dungeon_seed]

@@ -3,10 +3,10 @@ class_name SkinManager
 extends Sprite2D
 
 enum SkinHumanoid{
-	HUNTER,
-	FIGHTER,
-	MAGE,
-	ROGUE
+	ARCHER,
+	WARRIOR,
+	HEALER,
+	MAGE
 }
 
 @export var selected_skin:int = 1:
@@ -24,6 +24,7 @@ func _ready() -> void:
 	update_skin(selected_skin)
 	
 func update_skin(skin:int):
-	texture = skins[skin -1]
+	if skins and skin > 0 and skin <= skins.size():
+		texture = skins[skin -1]
 	
 	

@@ -1,7 +1,11 @@
-[gd_scene load_steps=5 format=3 uid="uid://c5slxalqbjlnl"]
+[gd_scene load_steps=9 format=3 uid="uid://c5slxalqbjlnl"]
 
 [ext_resource type="PackedScene" uid="uid://c8xs5tiuk8csl" path="res://project/scenes/HumanoidBase.tscn" id="1_gd4xd"]
+[ext_resource type="Texture2D" uid="uid://byreayk5iby2y" path="res://project/assets/Characters/Hunter/SpriteSheet.png" id="2_2ms76"]
 [ext_resource type="Script" uid="uid://bo6no0shuxrh3" path="res://project/scripts/humanoids/player/player_input_handler.gd" id="2_qtec2"]
+[ext_resource type="Texture2D" uid="uid://884bsfawq7m0" path="res://project/assets/Characters/Knight/SpriteSheet.png" id="3_fj37u"]
+[ext_resource type="Texture2D" uid="uid://bkhbpjputi34w" path="res://project/assets/Characters/CamouflageGreen/SpriteSheet.png" id="4_gqhpg"]
+[ext_resource type="Texture2D" uid="uid://clf0rb5sx4aq7" path="res://project/assets/Characters/Master/SpriteSheet.png" id="5_bk1eu"]
 
 [sub_resource type="FontFile" id="FontFile_y5s04"]
 subpixel_positioning = 0
@@ -26,7 +30,9 @@ outline_color = Color(0, 0, 0, 1)
 shadow_size = 3
 
 [node name="Player" groups=["players"] instance=ExtResource("1_gd4xd")]
-collision_layer = 8
+
+[node name="MainController" parent="." index="0" node_paths=PackedStringArray("controller")]
+controller = NodePath("../PlayerInputHandler")
 
 [node name="AnimCtrl" parent="." index="1" node_paths=PackedStringArray("input_hanlder")]
 input_hanlder = NodePath("../PlayerInputHandler")
@@ -42,6 +48,9 @@ collision_mask = 256
 [node name="Attack3" parent="MeleeWeapon/FX_group" index="2"]
 collision_layer = 2
 collision_mask = 256
+
+[node name="Skin" parent="." index="6"]
+skins = Array[Texture2D]([ExtResource("2_2ms76"), ExtResource("3_fj37u"), ExtResource("4_gqhpg"), ExtResource("5_bk1eu")])
 
 [node name="Hurtbox" parent="." index="7"]
 collision_layer = 4

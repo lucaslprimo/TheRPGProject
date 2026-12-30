@@ -40,12 +40,15 @@ func _should_attack():
 func play_attack_anim():
 	if owner is CharacterBody2D:
 		owner.velocity = Vector2.ZERO
-		weapon_node.look_at(state_machine.input_handler.get_target_pos())
+		weapon_node.look_at(state_machine.input_handler.get_aim_pos())
 		
 		var tween = create_tween()
-		tween.tween_property(owner, "position", owner.global_position + (state_machine.input_handler.get_target_dir() * dash_speed), dash_duration)
+		var destination := Utils.clamped_move_destination(
+			owner as CharacterBody2D,
+			owner.global_position + state_machine.input_handler.get_aim_dir() * dash_speed)
+		tween.tween_property(owner, "position", destination, dash_duration)
 	
-	state_machine.animator.play_anim(&"attack")
+	state_machine.animator.play_anim(&"attack", state_machine.input_handler.get_aim_dir())
 	state_machine.animator.play_attack_anim(&"attack_" + str(attack))
 	
 func exit():

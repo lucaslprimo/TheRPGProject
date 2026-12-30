@@ -1692,9 +1692,11 @@ metadata/_custom_type_script = "uid://cf2l0sdk0mwtd"
 position = Vector2(0, -6)
 shape = SubResource("CircleShape2D_f8gpl")
 
-[node name="EquipmentCtrl" type="Node" parent="." node_paths=PackedStringArray("weapon_skin", "weapon_audio_player", "weapon_hit_player", "weapon_animation")]
+[node name="EquipmentCtrl" type="Node" parent="." node_paths=PackedStringArray("weapon_skin", "ranged_weapon_skin", "arrow_skin", "weapon_audio_player", "weapon_hit_player", "weapon_animation")]
 script = ExtResource("24_6cdaj")
 weapon_skin = NodePath("../MeleeWeapon/WeaponSkin")
+ranged_weapon_skin = NodePath("../RangedWeapon/Bow")
+arrow_skin = NodePath("../RangedWeapon/Arrow")
 weapon_audio_player = NodePath("../WeaponSound")
 weapon_hit_player = NodePath("../HitSound")
 weapon_animation = NodePath("../MeleeWeapon/WeaponAnimation")

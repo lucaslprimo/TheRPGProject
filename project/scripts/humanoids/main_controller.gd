@@ -17,6 +17,10 @@ const UNARMED_NAME := "unarmed"
 @export var starting_weapon_primary: WeaponData
 @export var starting_weapon_secondary: WeaponData
 
+## Controlador que produz as intenções deste personagem (teclado no modo
+## manual, HeroBrain no modo idle, rede no futuro). Ver InputHandler.
+@export var controller: InputHandler
+
 
 func _ready() -> void:
 	equipment_ctrl.set_starting_weapons(starting_weapon_primary, starting_weapon_secondary)
@@ -26,6 +30,10 @@ func _ready() -> void:
 	collectorcp.deny_pickup.connect(_on_deny_pickup)
 	
 	hpcp.hp_changed.connect(_on_health_changed)
+
+	if controller:
+		controller.interact.connect(_on_interact)
+		controller.swap_weapons.connect(_on_swap_weapons)
 	
 	if player_ui:
 		player_ui.setup_hp(hpcp.max_hp)
@@ -40,7 +48,7 @@ func _equip_weapon(_weapon: WeaponData):
 		equipment_ctrl.swap_weapon()
 		if player_ui:
 			player_ui.swap_slots()
-	else:
+	elif equipment_ctrl.get_selected_weapon() != _weapon:
 		_drop_weapon(equipment_ctrl.get_selected_weapon())
 	
 	equipment_ctrl.equip_new_weapon(_weapon)
@@ -52,6 +60,15 @@ func _equip_weapon(_weapon: WeaponData):
 		WeaponData.RangeType.RANGED:
 			rangedcp.damage = _weapon.damage
 			rangedcp.knockback_force = _weapon.knockback_force
+			rangedcp.healing = _weapon.weapon_type == WeaponData.WeaponType.HEALING_ROD
+			if _weapon.projectile_scene:
+				rangedcp.projectile = _weapon.projectile_scene
+			rangedcp.fx_texture = _weapon.projectile_fx_texture
+			rangedcp.fx_color = _weapon.projectile_fx_color
+			rangedcp.fx_frames = _weapon.projectile_fx_frames
+			rangedcp.aoe_radius = _weapon.projectile_aoe_radius
+			rangedcp.aoe_damage_ratio = _weapon.projectile_aoe_damage_ratio
+			rangedcp.projectile_scale = _weapon.projectile_scale
 	
 	if player_ui:
 		player_ui.update_primary_slot(_weapon)
@@ -61,19 +78,18 @@ func _drop_weapon(_weapon: WeaponData):
 		var drop: Item = item_drop_template.instantiate()
 		drop.data = _weapon
 		drop.global_position = owner.global_position
-		get_tree().root.add_child(drop)
+		get_tree().root.add_child.call_deferred(drop)
 
-func _input(event: InputEvent) -> void:
-	if owner.is_in_group(&"players"):
-		if event.is_action_pressed("interact"):
-			var item = collectorcp.pickup()
-			if item is Item:
-				if item.data is WeaponData:
-					_equip_weapon(item.data)
-			
-		if event.is_action_pressed("swap_weapons"):
-			equipment_ctrl.swap_weapon()
-			player_ui.swap_slots()
+func _on_interact() -> void:
+	var item = collectorcp.pickup()
+	if item is Item:
+		if item.data is WeaponData:
+			_equip_weapon(item.data)
+
+func _on_swap_weapons() -> void:
+	equipment_ctrl.swap_weapon()
+	if player_ui:
+		player_ui.swap_slots()
 
 
 func _update_primary_weapon_ui(_weapon: WeaponData):

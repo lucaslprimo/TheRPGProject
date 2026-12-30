@@ -13,6 +13,7 @@ size = Vector2(8.5, 1.75)
 [node name="ProjectileComponent" type="Node" parent="." node_paths=PackedStringArray("hitbox", "hit_sound")]
 script = ExtResource("1_n6yr5")
 speed = 5.0
+stick_on_hit = true
 hitbox = NodePath("../HitBox")
 hit_sound = NodePath("../HitSound")
 metadata/_custom_type_script = "uid://c87tgicpux5ql"

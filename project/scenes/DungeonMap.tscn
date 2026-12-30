@@ -55,6 +55,10 @@ spawn_layer_target = NodePath("..")
 position = Vector2(-216, 110)
 data = ExtResource("10_mgnq4")
 
+[node name="Item2" parent="Live" instance=ExtResource("7_efb7w")]
+position = Vector2(241, 125)
+data = ExtResource("9_an1cr")
+
 [node name="Walls" type="TileMapLayer" parent="."]
 z_index = -99
 y_sort_enabled = true

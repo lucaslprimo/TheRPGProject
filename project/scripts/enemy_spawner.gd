@@ -1,4 +1,11 @@
+class_name EnemySpawner
 extends Node2D
+
+## Modo expedição (idle): inimigos spawnam já tendo o herói como alvo e
+## o perseguem/atacam sem range de detecção. Quem liga isso é o
+## ExpeditionManager; no modo manual fica desligado (awareness normal).
+@export var enemies_always_target_player: bool = false
+var player_target: Node2D
 
 @export var enemy_prefab: PackedScene
 @export var skins: Array[int]
@@ -40,6 +47,9 @@ func spawn():
 		
 		var ai_enemy: EnemyAIComponenent = enemy.get_node("EnemyAIComponenent")
 		ai_enemy.attack_type = main_controller.starting_weapon_primary.range_type
+		ai_enemy.always_target_player = enemies_always_target_player
+		if player_target != null:
+			ai_enemy.forced_target = player_target
 		
 		spawn_layer_target.add_child.call_deferred(enemy)
 		enemy.global_position = get_uniform_position_in_circle()

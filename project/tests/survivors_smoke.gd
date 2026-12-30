@@ -75,6 +75,12 @@ func _init() -> void:
 				skins_ok = false
 	check(skins_ok and seen_skins.size() >= 80,
 		"%d skins de inimigo unicas nas faixas, sheets existentes" % seen_skins.size())
+	# Herói é o Master (playtest 30/12): sheet dele no herói e fora das
+	# faixas de inimigo, para não enfrentar o próprio rosto na horda.
+	check(SurvivorsManager.HERO_TEXTURE.ends_with("Characters/Master/SpriteSheet.png")
+		and ResourceLoader.exists(SurvivorsManager.HERO_TEXTURE)
+		and not seen_skins.has("Master"),
+		"heroi usa a skin Master e Master nao spawna como inimigo")
 	check(SurvivorsManager.skin_band_at(0.0).size() == 2 and max_band <= 4,
 		"comeca com 2 skins e nunca passa de 4 simultaneas (max %d)" % max_band)
 	check(SurvivorsManager.skin_band_at(59.0) == SurvivorsManager.skin_band_at(0.0)

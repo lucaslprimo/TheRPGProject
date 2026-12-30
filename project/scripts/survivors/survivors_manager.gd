@@ -1,7 +1,8 @@
 class_name SurvivorsManager
 extends Node2D
 
-## MVP survivors (30/12/2026, direção escolhida pelo Lucas): Warrior único
+## MVP survivors (30/12/2026, direção escolhida pelo Lucas): herói único
+## (skin Master, o mestre aposentado — troca pedida no playtest de 30/12)
 ## idle — a utility de movimento decide sozinha (coleta XP, foge da horda
 ## conforme a postura) e o jogador decide a build nos upgrades 1 de 3.
 ## Dano dos inimigos é POR CONTATO, como no Vampire Survivors: sem windup
@@ -11,7 +12,7 @@ extends Node2D
 
 const ARENA := Rect2(-1200, -800, 2400, 1600)
 const OLD_MODES_SCENE := "res://project/scenes/ExpeditionLoop.tscn"
-const HERO_TEXTURE := "res://project/assets/Characters/Knight/SpriteSheet.png"
+const HERO_TEXTURE := "res://project/assets/Characters/Master/SpriteSheet.png"
 const ARROW_TEXTURE := "res://project/assets/Projectile/Arrow.png"
 # Skins de inimigo em FAIXAS FIXAS de progressão (playtest 30/12: com as
 # 82 skins no sorteio vinha tipo demais ao mesmo tempo). Ordem definida,
@@ -22,7 +23,7 @@ const ARROW_TEXTURE := "res://project/assets/Projectile/Arrow.png"
 # visual acompanha a curva de força/velocidade: aldeões e bichos simples
 # -> lutadores/ninjas -> espíritos, robôs e mascarados -> demônios,
 # feiticeiros e mestres. Todas as 82 pastas de Characters com SpriteSheet
-# 64x112 entram uma vez; fora: Knight (herói), Child e OldWoman (sheet
+# 64x112 entram uma vez; fora: Master (herói), Child e OldWoman (sheet
 # 64x32) e SamuraiRed (sem SpriteSheet.png). Depois da última faixa
 # (20min) o conjunto final continua. Elite usa skin da faixa atual
 # (maior e avermelhado), então nunca passa de 4 skins spawnando.
@@ -48,7 +49,7 @@ const SKIN_BANDS := [
 	[1020.0, ["Sultan2", "CamouflageRed", "MonkeyBoxerBlue", "SorcererOrange"]],
 	[1080.0, ["Tengu2", "Vampire", "DemonGreen", "DemonRed"]],
 	[1140.0, ["SkeletonDemon", "SorcererBlack", "NinjaMageOrange", "NinjaMageBlack"]],
-	[1200.0, ["Tengu", "SamuraiBlue", "KnightGold", "Master"]],
+	[1200.0, ["Tengu", "SamuraiBlue", "KnightGold", "Knight"]],
 ]
 const SLASH_TEXTURE := "res://project/assets/fx/SlashCurved.png"
 const NOVA_TEXTURE := "res://project/assets/Magic/Circle/SpriteSheetWhite.png"
@@ -216,8 +217,8 @@ static func upgrade_catalog() -> Array[Dictionary]:
 		{"id": "range", "title": "Braço de Vassoura", "desc": "+22% de alcance da espada de papelão"},
 		{"id": "crit", "title": "Olho de Sogra", "desc": "+8% de chance de crítico (dano x1,8, número vermelho)"},
 		{"id": "arrows", "title": "Palito de Dente Voador", "desc": "Habilidade: palitos automáticos no inimigo mais próximo (sobe de nível ao repetir)"},
-		{"id": "nova", "title": "Odor Silencioso", "desc": "Habilidade: nuvem verde em área ao redor do Warrior. Ninguém confessa (sobe de nível ao repetir)"},
-		{"id": "orbit", "title": "Tampa de Panela Giratória", "desc": "Habilidade: tampas girando ao redor do Warrior, barulho incluso (sobe de nível ao repetir)"},
+		{"id": "nova", "title": "Odor Silencioso", "desc": "Habilidade: nuvem verde em área ao redor do Mestre. Ninguém confessa (sobe de nível ao repetir)"},
+		{"id": "orbit", "title": "Tampa de Panela Giratória", "desc": "Habilidade: tampas girando ao redor do Mestre, barulho incluso (sobe de nível ao repetir)"},
 		{"id": "heal", "title": "Suco de Beterraba", "desc": "Cura 40% da vida agora. Faz careta, mas funciona"},
 	]
 
@@ -417,7 +418,7 @@ func _build_ui() -> void:
 	var title := _label("TheRPGProject — Survivors", 34)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	menu_box.add_child(title)
-	var intro := _label("O Warrior luta sozinho (idle). Você decide a build:\ncoleta de XP, upgrade 1 de 3 a cada nível e postura.\nSobreviva à horda o máximo que conseguir.", 17)
+	var intro := _label("O Mestre aposentado luta sozinho (idle). Você decide a build:\ncoleta de XP, upgrade 1 de 3 a cada nível e postura.\nSobreviva à horda o máximo que conseguir.", 17)
 	intro.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	menu_box.add_child(intro)
 	menu_box.add_child(_label("Postura:  cauteloso  ←→  agressivo", 16))
@@ -428,7 +429,7 @@ func _build_ui() -> void:
 	_posture_slider.value = 0.0
 	_posture_slider.value_changed.connect(func(v: float) -> void: posture = v)
 	menu_box.add_child(_posture_slider)
-	var play := _button("▶  Começar a run (Warrior)", 24)
+	var play := _button("▶  Começar a run (Mestre)", 24)
 	play.pressed.connect(start_run)
 	menu_box.add_child(play)
 	var old := _button("Modos antigos (time de 4 / dungeon)", 16)
@@ -459,7 +460,7 @@ func _build_ui() -> void:
 	var go_box := VBoxContainer.new()
 	go_box.add_theme_constant_override("separation", 14)
 	_gameover_panel.add_child(go_box)
-	var go_title := _label("O Warrior foi resgatado!", 30)
+	var go_title := _label("O Mestre foi resgatado!", 30)
 	go_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	go_box.add_child(go_title)
 	_gameover_label = _label("", 20)

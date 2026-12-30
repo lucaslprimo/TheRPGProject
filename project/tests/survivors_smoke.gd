@@ -28,6 +28,19 @@ func _init() -> void:
 		ids[up["id"]] = true
 	check(ids.has("arrows") and ids.has("nova") and ids.has("orbit"),
 		"3 habilidades desbloqueaveis no catalogo")
+	# Visuais do playtest 30/12: animação direcional e ícones.
+	check(SurvivorsManager.walk_frames(Vector2.DOWN) == [4, 8, 12, 8],
+		"walk para baixo usa frames direcionais")
+	check(SurvivorsManager.walk_frames(Vector2.RIGHT) == [7, 11, 15, 11],
+		"walk para o lado usa frames direcionais")
+	check(SurvivorsManager.walk_frames(Vector2.UP) == [5, 9, 13, 9],
+		"walk para cima usa frames direcionais")
+	var icons_ok := true
+	for up in SurvivorsManager.upgrade_catalog():
+		if not SurvivorsManager.UPGRADE_ICONS.has(up["id"]) \
+				or not ResourceLoader.exists(SurvivorsManager.UPGRADE_ICONS[up["id"]]):
+			icons_ok = false
+	check(icons_ok, "todo upgrade tem icone existente")
 
 	# Cena + run.
 	var scene: PackedScene = load("res://project/scenes/SurvivorsLoop.tscn")

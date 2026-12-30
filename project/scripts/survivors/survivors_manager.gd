@@ -19,6 +19,40 @@ const ENEMY_TEXTURES := {
 	"spirit": "res://project/assets/Characters/Spirit/SpriteSheet.png",
 	"brute": "res://project/assets/Characters/DemonRed/SpriteSheet.png",
 }
+# Variedade de skins por fase (playtest 30/12): conforme o tempo de run
+# avança, skins novas entram no sorteio de cada tipo para dar novidade.
+const ENEMY_SKINS := {
+	"skeleton": [
+		[0.0, "Skeleton"], [240.0, "SkeletonDemon"], [480.0, "RobotGrey"]],
+	"demon": [
+		[0.0, "DemonGreen"], [180.0, "Vampire"], [420.0, "Tengu"]],
+	"spirit": [
+		[0.0, "Spirit"], [300.0, "SorcererBlack"], [540.0, "NinjaDark"]],
+	"brute": [
+		[0.0, "DemonRed"], [360.0, "GladiatorBlue"], [600.0, "Monk2"]],
+}
+const SLASH_TEXTURE := "res://project/assets/fx/SlashCurved.png"
+const NOVA_TEXTURE := "res://project/assets/Magic/Circle/SpriteSheetWhite.png"
+const SHURIKEN_TEXTURE := "res://project/assets/Projectile/Shuriken.png"
+const GEM_TEXTURES := {
+	"common": "res://project/assets/Resource/GemGreen.png",
+	"rich": "res://project/assets/Resource/GemYellow.png",
+	"elite": "res://project/assets/Resource/GemPurple.png",
+	"coin": "res://project/assets/Resource/GemRed.png",
+}
+const UPGRADE_ICONS := {
+	"damage": "res://project/assets/ui/Skill Icon/Spell/AttackUpgrade.png",
+	"attack_speed": "res://project/assets/ui/Skill Icon/Spell/BookWind.png",
+	"move_speed": "res://project/assets/ui/Skill Icon/Items & Weapon/Boot.png",
+	"max_hp": "res://project/assets/ui/Skill Icon/Items & Weapon/Armor.png",
+	"regen": "res://project/assets/ui/Skill Icon/Spell/Heal.png",
+	"magnet": "res://project/assets/ui/Skill Icon/Items & Weapon/Hook.png",
+	"range": "res://project/assets/ui/Skill Icon/Spell/Cut.png",
+	"arrows": "res://project/assets/ui/Skill Icon/Items & Weapon/Arrow.png",
+	"nova": "res://project/assets/ui/Skill Icon/Spell/Explosion.png",
+	"orbit": "res://project/assets/ui/Skill Icon/Items & Weapon/Shuriken.png",
+	"heal": "res://project/assets/ui/Skill Icon/Job & Action/Potion.png",
+}
 const SFX := {
 	"slash": "res://project/assets/audio/sfx/Whoosh & Slash/Slash.wav",
 	"hit": "res://project/assets/audio/sfx/Hit & Impact/Hit1.wav",
@@ -192,6 +226,22 @@ func _make_sprite(path: String, scale_factor: float) -> Sprite2D:
 	s.offset = Vector2(0, -8)
 	s.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	return s
+
+
+## Animação direcional reutilizando o layout do HumanoidBase:
+## walk_down [4,8,12,8], walk_side [7,11,15,11], walk_up [5,9,13,9].
+## (Antes ciclavam os frames 0-3, que são direções — o boneco "girava".)
+static func walk_frames(dir: Vector2) -> Array:
+	if absf(dir.y) >= absf(dir.x):
+		return [4, 8, 12, 8] if dir.y >= 0.0 else [5, 9, 13, 9]
+	return [7, 11, 15, 11]
+
+
+func _animate_walk(sprite: Sprite2D, dir: Vector2, walk_time: float) -> void:
+	var frames := walk_frames(dir)
+	sprite.frame = frames[int(walk_time) % 4]
+	if absf(dir.x) > absf(dir.y):
+		sprite.flip_h = dir.x < 0.0
 
 
 func _build_hero() -> void:
@@ -464,7 +514,7 @@ func _spawn_enemy(elite: bool = false) -> void:
 	}[kind]
 	var node := Node2D.new()
 	node.position = pos
-	var sprite := _make_sprite(ENEMY_TEXTURES[kind], 5.2 if elite else 2.7)
+	var sprite := _make_sprite(_enemy_skin(kind), 5.2 if elite else 2.7)
 	if elite:
 		sprite.modulate = Color(1.25, 0.8, 0.8)
 	node.add_child(sprite)
@@ -479,6 +529,15 @@ func _spawn_enemy(elite: bool = false) -> void:
 		"kb": Vector2.ZERO, "flash": 0.0, "hit_cooldown": 0.0,
 		"elite": elite, "walk": rng.randf() * 10.0,
 	})
+
+
+func _enemy_skin(kind: String) -> String:
+	var unlocked: Array = []
+	for entry in ENEMY_SKINS[kind]:
+		if run_time >= entry[0]:
+			unlocked.append(entry[1])
+	var skin: String = unlocked[rng.randi() % unlocked.size()]
+	return "res://project/assets/Characters/%s/SpriteSheet.png" % skin
 
 
 func _nearest_enemy(from: Vector2, max_dist: float = INF) -> Dictionary:
@@ -544,8 +603,7 @@ func _update_hero(dt: float) -> void:
 	hero_node.position = hero_pos
 	if hero_vel.length() > 12.0:
 		_walk_time += dt * 9.0
-		hero_sprite.frame = int(_walk_time) % 4
-		hero_sprite.flip_h = hero_vel.x < -4.0
+		_animate_walk(hero_sprite, hero_vel, _walk_time)
 	var target := _nearest_enemy(hero_pos, attack_range * 1.6)
 	if not target.is_empty():
 		facing = (target["pos"] - hero_pos).normalized()
@@ -600,10 +658,21 @@ func _sword_swing() -> void:
 		var a := facing.angle() - arc / 2.0 + arc * float(i) / 8.0
 		points.append(Vector2.from_angle(a) * attack_range)
 	poly.polygon = points
-	poly.color = Color(1, 0.92, 0.6, 0.4)
+	poly.color = Color(1, 0.92, 0.6, 0.18)
 	poly.position = hero_pos
 	_fx.add_child(poly)
 	slashes.append({"node": poly, "life": 0.16})
+	# Asset de slash (o mesmo dos ataques normais antigos), animado.
+	var slash := Sprite2D.new()
+	slash.texture = load(SLASH_TEXTURE)
+	slash.hframes = 4
+	slash.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	slash.scale = Vector2.ONE * (attack_range / 26.0)
+	slash.position = hero_pos + facing * attack_range * 0.55 + Vector2(0, -14)
+	slash.rotation = facing.angle()
+	slash.modulate = Color(1, 0.95, 0.75)
+	_fx.add_child(slash)
+	slashes.append({"node": slash, "life": 0.18, "frames": 4, "max_life": 0.18})
 
 
 func _fire_arrows() -> void:
@@ -619,7 +688,7 @@ func _fire_arrows() -> void:
 		node.scale = Vector2.ONE * 1.6
 		node.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 		node.position = hero_pos + Vector2(0, -18)
-		node.rotation = dir.angle()
+		node.rotation = dir.angle() + PI / 4.0 # asset da flecha aponta na diagonal NE
 		_fx.add_child(node)
 		projectiles.append({
 			"node": node, "pos": node.position, "vel": dir * 520.0,
@@ -641,20 +710,30 @@ func _cast_nova() -> void:
 	for i in 33:
 		points.append(Vector2.from_angle(TAU * float(i) / 32.0) * radius)
 	ring.polygon = points
-	ring.color = Color(0.65, 0.5, 1.0, 0.28)
+	ring.color = Color(0.65, 0.5, 1.0, 0.16)
 	ring.position = hero_pos
 	_fx.add_child(ring)
 	slashes.append({"node": ring, "life": 0.3})
+	# Círculo mágico expandindo até o raio da explosão, com fade.
+	var circle := Sprite2D.new()
+	circle.texture = load(NOVA_TEXTURE)
+	circle.hframes = 4
+	circle.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	circle.position = hero_pos
+	circle.modulate = Color(0.85, 0.75, 1.0)
+	_fx.add_child(circle)
+	slashes.append({"node": circle, "life": 0.38, "frames": 4,
+		"max_life": 0.38, "grow_to": radius * 2.0 / 32.0})
 	_shake = maxf(_shake, 3.0)
 
 
 func _update_orbit(dt: float) -> void:
 	var count := 1 + orbit_level
 	while _orbit_nodes.size() < count:
-		var blade := Polygon2D.new()
-		blade.polygon = PackedVector2Array([
-			Vector2(0, -16), Vector2(6, 0), Vector2(0, 16), Vector2(-6, 0)])
-		blade.color = Color(0.85, 0.9, 1.0)
+		var blade := Sprite2D.new()
+		blade.texture = load(SHURIKEN_TEXTURE)
+		blade.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		blade.scale = Vector2.ONE * 2.2
 		_fx.add_child(blade)
 		_orbit_nodes.append(blade)
 	while _orbit_nodes.size() > count:
@@ -664,7 +743,7 @@ func _update_orbit(dt: float) -> void:
 		var a := _orbit_angle + TAU * float(i) / float(count)
 		var pos := hero_pos + Vector2.from_angle(a) * radius
 		_orbit_nodes[i].position = pos
-		_orbit_nodes[i].rotation = a + PI / 2.0
+		_orbit_nodes[i].rotation += dt * 14.0 # shuriken girando no próprio eixo
 		for e in enemies.duplicate():
 			if pos.distance_to(e["pos"]) <= 26.0 + e["radius"] \
 					and e.get("orbit_cooldown", 0.0) <= 0.0:
@@ -697,8 +776,7 @@ func _update_enemies(dt: float) -> void:
 	for e in enemies:
 		e["node"].position = e["pos"]
 		e["walk"] += dt * 8.0
-		e["sprite"].frame = int(e["walk"]) % 4
-		e["sprite"].flip_h = hero_pos.x < e["pos"].x
+		_animate_walk(e["sprite"], hero_pos - e["pos"], e["walk"])
 		e["sprite"].modulate = Color(2.2, 2.2, 2.2) if e["flash"] > 0.0 \
 			else (Color(1.25, 0.8, 0.8) if e["elite"] else Color.WHITE)
 		# Dano por contato (estilo Vampire Survivors).
@@ -747,15 +825,23 @@ func _kill_enemy(e: Dictionary) -> void:
 
 
 func _drop_pickup(kind: String, pos: Vector2, value: int) -> void:
-	var node := Polygon2D.new()
+	# Gema por tipo/valor: verde comum, amarela vale mais, roxa de elite.
+	var node := Sprite2D.new()
+	node.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	if kind == "xp":
-		node.polygon = PackedVector2Array([
-			Vector2(0, -9), Vector2(6, 0), Vector2(0, 9), Vector2(-6, 0)])
-		node.color = Color(0.35, 0.95, 0.85)
+		if value >= 8:
+			node.texture = load(GEM_TEXTURES["elite"])
+			node.scale = Vector2.ONE * 1.9
+		elif value >= 3:
+			node.texture = load(GEM_TEXTURES["rich"])
+			node.scale = Vector2.ONE * 1.5
+		else:
+			node.texture = load(GEM_TEXTURES["common"])
+			node.scale = Vector2.ONE * 1.15
 	else:
-		node.polygon = PackedVector2Array([
-			Vector2(0, -7), Vector2(7, 0), Vector2(0, 7), Vector2(-7, 0)])
-		node.color = Color(1.0, 0.82, 0.25)
+		node.texture = load(GEM_TEXTURES["coin"])
+		node.modulate = Color(1.3, 1.05, 0.45)
+		node.scale = Vector2.ONE * 1.1
 	node.position = pos
 	_world.add_child(node)
 	pickups.append({"node": node, "kind": kind, "pos": pos, "value": value,
@@ -809,10 +895,13 @@ func _open_levelup() -> void:
 			title += " nv.%d" % (nova_level + 1)
 		elif up["id"] == "orbit" and orbit_level > 0:
 			title += " nv.%d" % (orbit_level + 1)
+		var id: String = up["id"]
 		var b := _button("%s\n\n%s" % [title, up["desc"]], 17)
+		if UPGRADE_ICONS.has(id):
+			b.icon = load(UPGRADE_ICONS[id])
+			b.expand_icon = true
 		b.custom_minimum_size = Vector2(280, 150)
 		b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		var id: String = up["id"]
 		b.pressed.connect(func() -> void: _choose_upgrade(id))
 		_levelup_box.add_child(b)
 	_levelup_panel.visible = true
@@ -925,6 +1014,12 @@ func _update_fx(dt: float) -> void:
 	for s in slashes.duplicate():
 		s["life"] -= dt
 		s["node"].modulate.a = clampf(s["life"] * 3.0, 0, 1)
+		if s.has("frames"):
+			var t: float = 1.0 - clampf(s["life"] / s["max_life"], 0.0, 1.0)
+			s["node"].frame = mini(int(t * s["frames"]), s["frames"] - 1)
+			if s.has("grow_to"):
+				var sc: float = lerpf(0.4, s["grow_to"], t)
+				s["node"].scale = Vector2.ONE * sc
 		if s["life"] <= 0.0:
 			slashes.erase(s)
 			s["node"].queue_free()

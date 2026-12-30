@@ -58,16 +58,30 @@ func _init() -> void:
 				or not ResourceLoader.exists(SurvivorsManager.UPGRADE_ICONS[up["id"]]):
 			icons_ok = false
 	check(icons_ok, "todo upgrade tem icone existente")
-	# Skins de inimigo: todas as pastas compatíveis, sheets existentes.
-	var skins_ok := SurvivorsManager.ENEMY_SKINS.size() >= 80
+	# Skins de inimigo em faixas fixas de progressão (playtest 30/12):
+	# começa com 2, no máximo 4 simultâneas spawnando, conjunto troca
+	# inteiro a cada 60s (rotação sem repetir skin entre faixas).
+	var skins_ok := true
 	var seen_skins := {}
-	for entry in SurvivorsManager.ENEMY_SKINS:
-		seen_skins[entry[1]] = true
-		if not ResourceLoader.exists(
-				"res://project/assets/Characters/%s/SpriteSheet.png" % entry[1]):
-			skins_ok = false
-	check(skins_ok and seen_skins.size() == SurvivorsManager.ENEMY_SKINS.size(),
-		"%d skins de inimigo unicas com sheet existente" % seen_skins.size())
+	var max_band := 0
+	for entry in SurvivorsManager.SKIN_BANDS:
+		max_band = maxi(max_band, entry[1].size())
+		for skin in entry[1]:
+			if seen_skins.has(skin):
+				skins_ok = false # skin repetida = faixa não rotaciona limpo
+			seen_skins[skin] = true
+			if not ResourceLoader.exists(
+					"res://project/assets/Characters/%s/SpriteSheet.png" % skin):
+				skins_ok = false
+	check(skins_ok and seen_skins.size() >= 80,
+		"%d skins de inimigo unicas nas faixas, sheets existentes" % seen_skins.size())
+	check(SurvivorsManager.skin_band_at(0.0).size() == 2 and max_band <= 4,
+		"comeca com 2 skins e nunca passa de 4 simultaneas (max %d)" % max_band)
+	check(SurvivorsManager.skin_band_at(59.0) == SurvivorsManager.skin_band_at(0.0)
+		and SurvivorsManager.skin_band_at(60.0) != SurvivorsManager.skin_band_at(0.0)
+		and SurvivorsManager.skin_band_index(3600.0)
+			== SurvivorsManager.SKIN_BANDS.size() - 1,
+		"faixa de skins muda com o tempo e fixa na ultima")
 
 	# Cena + run.
 	var scene: PackedScene = load("res://project/scenes/SurvivorsLoop.tscn")
@@ -78,6 +92,10 @@ func _init() -> void:
 	game.start_run()
 	check(game.state == SurvivorsManager.RunState.PLAYING, "run comeca")
 	check(game.enemies.size() >= 6, "inimigos ja na tela no inicio")
+	var start_skins := {}
+	for e in game.enemies:
+		start_skins[e["skin"]] = true
+	check(start_skins.size() <= 2, "inicio da run so spawna as 2 skins da 1a faixa")
 	check(game.hp == game.max_hp and game.level == 1, "warrior inteiro nivel 1")
 
 	# Simula 20s de jogo chamando o loop direto.

@@ -13,19 +13,42 @@ const ARENA := Rect2(-1200, -800, 2400, 1600)
 const OLD_MODES_SCENE := "res://project/scenes/ExpeditionLoop.tscn"
 const HERO_TEXTURE := "res://project/assets/Characters/Knight/SpriteSheet.png"
 const ARROW_TEXTURE := "res://project/assets/Projectile/Arrow.png"
-# Skins de inimigo: todas as pastas de Characters com SpriteSheet 64x112
-# (mesma folha/animações), 82 no total. Fora: Knight (é o herói), Child e
-# OldWoman (sheet 64x32, sem as linhas de animação) e SamuraiRed (sem
-# SpriteSheet.png). Entram por fases: 24 desde o início, +10 a cada 90s,
-# última leva aos 540s — variedade cedo e novidade ao longo da run.
-const ENEMY_SKINS := [
-	[0.0, "Boy"], [0.0, "OldMan"], [0.0, "Hunter"], [0.0, "Sultan"], [0.0, "NinjaDark"], [0.0, "DemonGreen"], [0.0, "RobotGrey"], [0.0, "MaskGoldRacoon"], [0.0, "Villager5"], [0.0, "NinjaYellow"], [0.0, "GoldStatue"], [0.0, "Spirit"], [0.0, "NinjaBlue2"], [0.0, "Caveman"], [0.0, "RobotCamouflage"], [0.0, "ManGreen"], [0.0, "Villager3"], [0.0, "NinjaRed"], [0.0, "Flam"], [0.0, "SorcererBlack"], [0.0, "MonkeyBoxerRed"], [0.0, "Cavegirl"], [0.0, "RedGladiator"], [0.0, "LionOrange"],
-	[90.0, "Villager"], [90.0, "NinjaMageOrange"], [90.0, "FighterRed"], [90.0, "Skeleton"], [90.0, "Monkey"], [90.0, "CaveLion"], [90.0, "Pig"], [90.0, "Lion"], [90.0, "Tengu2"], [90.0, "NinjaGreen"],
-	[180.0, "EggGirl"], [180.0, "Shaman"], [180.0, "Monk"], [180.0, "CamouflageGreen"], [180.0, "OldMan2"], [180.0, "Inspector"], [180.0, "Sultan2"], [180.0, "NinjaEskimo"], [180.0, "DemonRed"], [180.0, "Samurai"],
-	[270.0, "MaskRacoon"], [270.0, "Woman"], [270.0, "Noble"], [270.0, "GreenPig"], [270.0, "Statue"], [270.0, "NinjaBomb"], [270.0, "Caveman2"], [270.0, "RobotGreen"], [270.0, "MaskFrog"], [270.0, "Villager4"],
-	[360.0, "NinjaRed2"], [360.0, "GladiatorBlue"], [360.0, "SorcererOrange"], [360.0, "NinjaBlue"], [360.0, "Cavegirl2"], [360.0, "RedNinja3"], [360.0, "LionYellow"], [360.0, "Villager2"], [360.0, "NinjaMasked"], [360.0, "FighterWhite"],
-	[450.0, "SkeletonDemon"], [450.0, "MonkeyBoxerBlue"], [450.0, "CaveLion2"], [450.0, "Princess"], [450.0, "LionBoy"], [450.0, "Vampire"], [450.0, "NinjaMageBlack"], [450.0, "Eskimo"], [450.0, "ShamanLion"], [450.0, "Monk2"],
-	[540.0, "CamouflageRed"], [540.0, "OldMan3"], [540.0, "KnightGold"], [540.0, "Tengu"], [540.0, "NinjaGray"], [540.0, "EggBoy"], [540.0, "SamuraiBlue"], [540.0, "Master"],
+# Skins de inimigo em FAIXAS FIXAS de progressão (playtest 30/12: com as
+# 82 skins no sorteio vinha tipo demais ao mesmo tempo). Ordem definida,
+# sem aleatoriedade de conjunto: começa com 2 skins, depois faixas de no
+# máximo 4, trocando o conjunto inteiro a cada 60s — as skins da faixa
+# anterior param de spawnar (rotação, não acúmulo), para o jogador
+# perceber que chegou a um nível com inimigos diferentes. A escalada
+# visual acompanha a curva de força/velocidade: aldeões e bichos simples
+# -> lutadores/ninjas -> espíritos, robôs e mascarados -> demônios,
+# feiticeiros e mestres. Todas as 82 pastas de Characters com SpriteSheet
+# 64x112 entram uma vez; fora: Knight (herói), Child e OldWoman (sheet
+# 64x32) e SamuraiRed (sem SpriteSheet.png). Depois da última faixa
+# (20min) o conjunto final continua. Elite usa skin da faixa atual
+# (maior e avermelhado), então nunca passa de 4 skins spawnando.
+const SKIN_BAND_SECONDS := 60.0
+const SKIN_BANDS := [
+	[0.0, ["Villager", "Boy"]],
+	[60.0, ["Villager2", "Villager3", "Pig", "Monkey"]],
+	[120.0, ["Villager4", "Villager5", "Woman", "OldMan"]],
+	[180.0, ["Cavegirl", "Caveman", "EggGirl", "EggBoy"]],
+	[240.0, ["ManGreen", "Hunter", "Monk", "Inspector"]],
+	[300.0, ["Noble", "Sultan", "Princess", "LionBoy"]],
+	[360.0, ["Lion", "LionOrange", "CaveLion", "MonkeyBoxerRed"]],
+	[420.0, ["FighterRed", "FighterWhite", "NinjaYellow", "NinjaGreen"]],
+	[480.0, ["NinjaBlue", "NinjaBlue2", "NinjaRed", "NinjaEskimo"]],
+	[540.0, ["Eskimo", "CamouflageGreen", "Shaman", "MaskRacoon"]],
+	[600.0, ["MaskFrog", "MaskGoldRacoon", "GreenPig", "Flam"]],
+	[660.0, ["Spirit", "Skeleton", "Statue", "GoldStatue"]],
+	[720.0, ["RobotGrey", "RobotGreen", "RobotCamouflage", "NinjaBomb"]],
+	[780.0, ["Samurai", "GladiatorBlue", "RedGladiator", "NinjaMasked"]],
+	[840.0, ["Cavegirl2", "Caveman2", "CaveLion2", "LionYellow"]],
+	[900.0, ["NinjaRed2", "RedNinja3", "NinjaGray", "NinjaDark"]],
+	[960.0, ["ShamanLion", "Monk2", "OldMan2", "OldMan3"]],
+	[1020.0, ["Sultan2", "CamouflageRed", "MonkeyBoxerBlue", "SorcererOrange"]],
+	[1080.0, ["Tengu2", "Vampire", "DemonGreen", "DemonRed"]],
+	[1140.0, ["SkeletonDemon", "SorcererBlack", "NinjaMageOrange", "NinjaMageBlack"]],
+	[1200.0, ["Tengu", "SamuraiBlue", "KnightGold", "Master"]],
 ]
 const SLASH_TEXTURE := "res://project/assets/fx/SlashCurved.png"
 const NOVA_TEXTURE := "res://project/assets/Magic/Circle/SpriteSheetWhite.png"
@@ -109,6 +132,7 @@ var xp := 0
 var kills := 0
 var coins_run := 0
 var _spawn_timer := 0.0
+var _skin_band := 0
 var _elite_timer := 55.0
 var _pending_levels := 0
 var game_speed := 1.0
@@ -167,6 +191,16 @@ static func enemy_hp_scale(at_time: float) -> float:
 
 static func enemy_damage_scale(at_time: float) -> float:
 	return 1.0 + at_time / 90.0
+
+
+# Faixa de skins vigente num tempo de run: índice fixo pela ordem de
+# SKIN_BANDS (troca a cada SKIN_BAND_SECONDS, sem sorteio de conjunto).
+static func skin_band_index(at_time: float) -> int:
+	return clampi(int(at_time / SKIN_BAND_SECONDS), 0, SKIN_BANDS.size() - 1)
+
+
+static func skin_band_at(at_time: float) -> Array:
+	return SKIN_BANDS[skin_band_index(at_time)][1]
 
 
 # Skills nonsense bem-humoradas (pedido do Lucas 30/12): mesmas mecânicas,
@@ -474,6 +508,7 @@ func start_run() -> void:
 	kills = 0
 	coins_run = 0
 	_spawn_timer = 0.4
+	_skin_band = 0
 	_elite_timer = 90.0
 	_pending_levels = 0
 	hero_pos = Vector2.ZERO
@@ -529,6 +564,13 @@ func _process(delta: float) -> void:
 
 
 func _update_spawning(dt: float) -> void:
+	# Troca de faixa de skins: aviso visual para o jogador perceber a
+	# progressão ("cheguei num nível com inimigos diferentes").
+	var band := skin_band_index(run_time)
+	if band != _skin_band:
+		_skin_band = band
+		_popup(hero_pos + Vector2(0, -70), "Novos inimigos!",
+			Color(0.65, 0.9, 1.0), 26)
 	_spawn_timer -= dt
 	if _spawn_timer <= 0.0:
 		_spawn_timer = spawn_interval(run_time)
@@ -569,14 +611,17 @@ func _spawn_enemy(elite: bool = false) -> void:
 	}[kind]
 	var node := Node2D.new()
 	node.position = pos
-	var sprite := _make_sprite(_enemy_skin(kind), 5.2 if elite else 2.7)
+	var skin := _enemy_skin()
+	var sprite := _make_sprite(
+		"res://project/assets/Characters/%s/SpriteSheet.png" % skin,
+		5.2 if elite else 2.7)
 	if elite:
 		sprite.modulate = Color(1.25, 0.8, 0.8)
 	node.add_child(sprite)
 	_world.add_child(node)
 	var hp_value: float = base["hp"] * enemy_hp_scale(run_time) * (4.5 if elite else 1.0)
 	enemies.append({
-		"node": node, "sprite": sprite, "kind": kind, "pos": pos,
+		"node": node, "sprite": sprite, "kind": kind, "skin": skin, "pos": pos,
 		"hp": hp_value, "max_hp": hp_value,
 		"speed": base["speed"] * rng.randf_range(0.88, 1.12) * (1.0 + minf(run_time / 550.0, 0.5)),
 		"dmg": base["dmg"] * enemy_damage_scale(run_time) * (1.4 if elite else 1.0),
@@ -586,15 +631,12 @@ func _spawn_enemy(elite: bool = false) -> void:
 	})
 
 
-# Skin sorteada entre as já desbloqueadas pelo tempo de run (o tipo do
-# inimigo define status, não a aparência).
-func _enemy_skin(_kind: String) -> String:
-	var unlocked: Array = []
-	for entry in ENEMY_SKINS:
-		if run_time >= entry[0]:
-			unlocked.append(entry[1])
-	var skin: String = unlocked[rng.randi() % unlocked.size()]
-	return "res://project/assets/Characters/%s/SpriteSheet.png" % skin
+# Skin sorteada só DENTRO da faixa fixa vigente (2 skins no começo, no
+# máximo 4 depois; o conjunto troca inteiro a cada 60s). O tipo do
+# inimigo define status, não a aparência; elite usa a mesma faixa.
+func _enemy_skin() -> String:
+	var band := skin_band_at(run_time)
+	return band[rng.randi() % band.size()]
 
 
 func _nearest_enemy(from: Vector2, max_dist: float = INF) -> Dictionary:

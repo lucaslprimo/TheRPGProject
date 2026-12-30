@@ -36,24 +36,36 @@ const GEM_TEXTURES := {
 	"elite": "res://project/assets/Resource/GemPurple.png",
 	"coin": "res://project/assets/Resource/GemRed.png",
 }
+# Ícones acompanham os nomes nonsense (rodada bem-humorada 30/12).
 const UPGRADE_ICONS := {
 	"damage": "res://project/assets/ui/Skill Icon/Spell/AttackUpgrade.png",
-	"attack_speed": "res://project/assets/ui/Skill Icon/Spell/BookWind.png",
+	"attack_speed": "res://project/assets/ui/Skill Icon/Spell/BookThunder.png",
 	"move_speed": "res://project/assets/ui/Skill Icon/Items & Weapon/Boot.png",
-	"max_hp": "res://project/assets/ui/Skill Icon/Items & Weapon/Armor.png",
-	"regen": "res://project/assets/ui/Skill Icon/Spell/Heal.png",
+	"max_hp": "res://project/assets/ui/Skill Icon/Job & Action/Dish.png",
+	"regen": "res://project/assets/ui/Skill Icon/Job & Action/Cook.png",
 	"magnet": "res://project/assets/ui/Skill Icon/Items & Weapon/Hook.png",
 	"range": "res://project/assets/ui/Skill Icon/Spell/Cut.png",
-	"arrows": "res://project/assets/ui/Skill Icon/Items & Weapon/Arrow.png",
-	"nova": "res://project/assets/ui/Skill Icon/Spell/Explosion.png",
-	"orbit": "res://project/assets/ui/Skill Icon/Items & Weapon/Shuriken.png",
+	"crit": "res://project/assets/ui/Skill Icon/Spell/LuckUpgrade.png",
+	"arrows": "res://project/assets/ui/Skill Icon/Items & Weapon/Kunai.png",
+	"nova": "res://project/assets/ui/Skill Icon/Spell/Mist.png",
+	"orbit": "res://project/assets/ui/Skill Icon/Items & Weapon/Guard.png",
 	"heal": "res://project/assets/ui/Skill Icon/Job & Action/Potion.png",
 }
+# Música da run: tema normal e tema de elite, com crossfade entre eles.
+const MUSIC := {
+	"normal": "res://project/assets/audio/music/theme_plain.ogg",
+	"elite": "res://project/assets/audio/music/theme_swamp.ogg",
+}
+const MUSIC_VOLUME_DB := -20.0
+const CRIT_BASE_CHANCE := 0.08
+const CRIT_MULTIPLIER := 1.8
 const SFX := {
 	"slash": "res://project/assets/audio/sfx/Whoosh & Slash/Slash.wav",
 	"hit": "res://project/assets/audio/sfx/Hit & Impact/Hit1.wav",
 	"magic": "res://project/assets/audio/sfx/Magic & Skill/Magic1.wav",
 	"levelup": "res://project/assets/audio/sfx/Magic & Skill/Heal.wav",
+	"levelup_sparkle": "res://project/assets/audio/sfx/Magic & Skill/Magic5.wav",
+	"odor": "res://project/assets/audio/sfx/Magic & Skill/Strange.wav",
 	"coin": "res://project/assets/audio/sfx/Jump & Bounce/Bounce.wav",
 }
 const MAX_ALIVE := 110
@@ -78,6 +90,7 @@ var move_speed := 168.0
 var magnet_radius := 110.0
 var regen := 0.5
 var posture := 0.0 # -1 cauteloso .. +1 agressivo
+var crit_chance := CRIT_BASE_CHANCE
 var arrows_level := 0
 var nova_level := 0
 var orbit_level := 0
@@ -114,6 +127,8 @@ var _world: Node2D
 var _fx: Node2D
 var _sfx_players: Array[AudioStreamPlayer] = []
 var _sfx_index := 0
+var _music_players: Dictionary = {} # "normal"/"elite" -> AudioStreamPlayer
+var _music_mode := "off" # "off" | "normal" | "elite"
 
 # --- UI ---
 var _hud: CanvasLayer
@@ -154,20 +169,35 @@ static func enemy_damage_scale(at_time: float) -> float:
 	return 1.0 + at_time / 90.0
 
 
+# Skills nonsense bem-humoradas (pedido do Lucas 30/12): mesmas mecânicas,
+# nomes e cara engraçados. Lista completa + próximas ideias nas notas.
 static func upgrade_catalog() -> Array[Dictionary]:
 	return [
-		{"id": "damage", "title": "Espada Pesada", "desc": "+25% de dano da espada"},
-		{"id": "attack_speed", "title": "Reflexos", "desc": "Ataca 18% mais rápido"},
-		{"id": "move_speed", "title": "Botas Leves", "desc": "+12% de velocidade"},
-		{"id": "max_hp", "title": "Constituição", "desc": "+30 de vida máxima e cura 30"},
-		{"id": "regen", "title": "Fôlego", "desc": "+0,8 de regeneração por segundo"},
-		{"id": "magnet", "title": "Ímã de Almas", "desc": "+45% de raio de coleta"},
-		{"id": "range", "title": "Arco Amplo", "desc": "+22% de alcance da espada"},
-		{"id": "arrows", "title": "Flechas Arcanas", "desc": "Habilidade: flechas automáticas no inimigo mais próximo (sobe de nível ao repetir)"},
-		{"id": "nova", "title": "Nova Sagrada", "desc": "Habilidade: explosão em área ao redor do Warrior (sobe de nível ao repetir)"},
-		{"id": "orbit", "title": "Lâminas Orbitais", "desc": "Habilidade: lâminas girando ao redor do Warrior (sobe de nível ao repetir)"},
-		{"id": "heal", "title": "Segundo Fôlego", "desc": "Cura 40% da vida agora"},
+		{"id": "damage", "title": "Papelão com Fita Crepe", "desc": "Reforça a Espada de Papelão: +25% de dano"},
+		{"id": "attack_speed", "title": "Café Expresso Duplo", "desc": "Ataca 18% mais rápido (sem açúcar)"},
+		{"id": "move_speed", "title": "Chinelo de Corrida", "desc": "+12% de velocidade, sem perder o chinelo"},
+		{"id": "max_hp", "title": "Barriga de Churrasco", "desc": "+30 de vida máxima e cura 30"},
+		{"id": "regen", "title": "Marmita da Vó", "desc": "+0,8 de regeneração por segundo, com farofa"},
+		{"id": "magnet", "title": "Ímã de Geladeira", "desc": "+45% de raio de coleta (gruda até boleto)"},
+		{"id": "range", "title": "Braço de Vassoura", "desc": "+22% de alcance da espada de papelão"},
+		{"id": "crit", "title": "Olho de Sogra", "desc": "+8% de chance de crítico (dano x1,8, número vermelho)"},
+		{"id": "arrows", "title": "Palito de Dente Voador", "desc": "Habilidade: palitos automáticos no inimigo mais próximo (sobe de nível ao repetir)"},
+		{"id": "nova", "title": "Odor Silencioso", "desc": "Habilidade: nuvem verde em área ao redor do Warrior. Ninguém confessa (sobe de nível ao repetir)"},
+		{"id": "orbit", "title": "Tampa de Panela Giratória", "desc": "Habilidade: tampas girando ao redor do Warrior, barulho incluso (sobe de nível ao repetir)"},
+		{"id": "heal", "title": "Suco de Beterraba", "desc": "Cura 40% da vida agora. Faz careta, mas funciona"},
 	]
+
+
+# Cor/tamanho do número de dano: cresce e esquenta com o valor; crítico é
+# o maior e vermelho-laranja, para o jogador ver que está critando.
+static func damage_popup_style(amount: float, crit: bool) -> Array:
+	if crit:
+		return [Color(1.0, 0.32, 0.12), 27]
+	if amount >= 90.0:
+		return [Color(1.0, 0.55, 0.15), 22]
+	if amount >= 40.0:
+		return [Color(1.0, 0.85, 0.25), 19]
+	return [Color(1, 0.95, 0.75), 17]
 
 
 func _expedition_state() -> Node:
@@ -194,6 +224,15 @@ func _ready() -> void:
 		p.volume_db = -14.0
 		add_child(p)
 		_sfx_players.append(p)
+	for mode in MUSIC:
+		var mp := AudioStreamPlayer.new()
+		var stream: AudioStream = load(MUSIC[mode])
+		if stream is AudioStreamOggVorbis:
+			stream.loop = true
+		mp.stream = stream
+		mp.volume_db = -60.0
+		add_child(mp)
+		_music_players[mode] = mp
 	_build_hero()
 	_build_ui()
 	_show_menu()
@@ -276,6 +315,24 @@ func _panel() -> PanelContainer:
 	return p
 
 
+# Centraliza painel de verdade: âncoras no centro do viewport e offsets
+# simétricos (+- metade do tamanho). set_anchors_preset + position antes de
+# entrar na árvore deixava offsets -470/-470 num painel invisível, e ele
+# abria cortado no canto superior esquerdo (playtest 30/12).
+func _center_panel(panel: PanelContainer, panel_size: Vector2) -> void:
+	panel.anchor_left = 0.5
+	panel.anchor_top = 0.5
+	panel.anchor_right = 0.5
+	panel.anchor_bottom = 0.5
+	panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	panel.grow_vertical = Control.GROW_DIRECTION_BOTH
+	panel.custom_minimum_size = panel_size
+	panel.offset_left = -panel_size.x / 2.0
+	panel.offset_top = -panel_size.y / 2.0
+	panel.offset_right = panel_size.x / 2.0
+	panel.offset_bottom = panel_size.y / 2.0
+
+
 func _button(text: String, size: int = 20) -> Button:
 	var b := Button.new()
 	b.text = text
@@ -319,9 +376,7 @@ func _build_ui() -> void:
 
 	# Menu inicial
 	_menu_panel = _panel()
-	_menu_panel.set_anchors_preset(Control.PRESET_CENTER)
-	_menu_panel.position = Vector2(-280, -230)
-	_menu_panel.custom_minimum_size = Vector2(560, 460)
+	_center_panel(_menu_panel, Vector2(560, 460))
 	var menu_box := VBoxContainer.new()
 	menu_box.add_theme_constant_override("separation", 14)
 	_menu_panel.add_child(menu_box)
@@ -350,9 +405,7 @@ func _build_ui() -> void:
 
 	# Escolha de upgrade
 	_levelup_panel = _panel()
-	_levelup_panel.set_anchors_preset(Control.PRESET_CENTER)
-	_levelup_panel.position = Vector2(-470, -150)
-	_levelup_panel.custom_minimum_size = Vector2(940, 300)
+	_center_panel(_levelup_panel, Vector2(940, 300))
 	var lv_box := VBoxContainer.new()
 	lv_box.add_theme_constant_override("separation", 14)
 	_levelup_panel.add_child(lv_box)
@@ -368,9 +421,7 @@ func _build_ui() -> void:
 
 	# Fim de run
 	_gameover_panel = _panel()
-	_gameover_panel.set_anchors_preset(Control.PRESET_CENTER)
-	_gameover_panel.position = Vector2(-260, -210)
-	_gameover_panel.custom_minimum_size = Vector2(520, 420)
+	_center_panel(_gameover_panel, Vector2(520, 420))
 	var go_box := VBoxContainer.new()
 	go_box.add_theme_constant_override("separation", 14)
 	_gameover_panel.add_child(go_box)
@@ -392,6 +443,7 @@ func _build_ui() -> void:
 
 func _show_menu() -> void:
 	state = RunState.MENU
+	_set_music_mode("off")
 	_clear_run_entities()
 	_menu_panel.visible = true
 	_levelup_panel.visible = false
@@ -412,6 +464,7 @@ func start_run() -> void:
 	move_speed = 168.0
 	magnet_radius = 110.0
 	regen = 0.5
+	crit_chance = CRIT_BASE_CHANCE
 	arrows_level = 0
 	nova_level = 0
 	orbit_level = 0
@@ -431,6 +484,7 @@ func start_run() -> void:
 	_gameover_panel.visible = false
 	_levelup_panel.visible = false
 	state = RunState.PLAYING
+	_set_music_mode("normal")
 	# Primeiros inimigos já na tela: ação desde o segundo 1.
 	for i in 6:
 		_spawn_enemy()
@@ -452,6 +506,7 @@ func _clear_run_entities() -> void:
 
 func _process(delta: float) -> void:
 	_sfx_cooldown = maxf(_sfx_cooldown - delta, 0.0)
+	_update_music(delta)
 	if state != RunState.PLAYING:
 		return
 	var dt := delta * game_speed
@@ -484,6 +539,7 @@ func _update_spawning(dt: float) -> void:
 	if _elite_timer <= 0.0:
 		_elite_timer = 60.0
 		_spawn_enemy(true)
+		_set_music_mode("elite")
 		_popup(hero_pos + Vector2(0, -70), "ELITE!", Color(1, 0.55, 0.2), 30)
 
 
@@ -671,7 +727,7 @@ func _sword_swing() -> void:
 	slash.scale = Vector2.ONE * (attack_range / 26.0)
 	slash.position = hero_pos + facing * attack_range * 0.55 + Vector2(0, -14)
 	slash.rotation = facing.angle()
-	slash.modulate = Color(1, 0.95, 0.75)
+	slash.modulate = Color(1.1, 0.9, 0.62) # papelão reforçado
 	_fx.add_child(slash)
 	slashes.append({"node": slash, "life": 0.18, "frames": 4, "max_life": 0.18})
 
@@ -686,7 +742,8 @@ func _fire_arrows() -> void:
 		var dir: Vector2 = (target["pos"] - hero_pos).normalized()
 		var node := Sprite2D.new()
 		node.texture = load(ARROW_TEXTURE)
-		node.scale = Vector2.ONE * 1.6
+		node.scale = Vector2.ONE * 1.35
+		node.modulate = Color(1.25, 1.05, 0.65) # palito de dente amadeirado
 		node.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 		node.position = hero_pos + Vector2(0, -18)
 		node.rotation = dir.angle() + PI / 4.0 # asset da flecha aponta na diagonal NE
@@ -699,7 +756,8 @@ func _fire_arrows() -> void:
 
 
 func _cast_nova() -> void:
-	_play_sfx("magic", 0.9)
+	# Odor Silencioso: nuvem verde que se espalha. Ninguém confessa.
+	_play_sfx("odor", rng.randf_range(0.55, 0.7))
 	var radius := 130.0 + nova_level * 22.0
 	var dmg := 14.0 + nova_level * 11.0
 	for e in enemies.duplicate():
@@ -711,7 +769,7 @@ func _cast_nova() -> void:
 	for i in 33:
 		points.append(Vector2.from_angle(TAU * float(i) / 32.0) * radius)
 	ring.polygon = points
-	ring.color = Color(0.65, 0.5, 1.0, 0.16)
+	ring.color = Color(0.45, 0.95, 0.35, 0.20)
 	ring.position = hero_pos
 	_fx.add_child(ring)
 	slashes.append({"node": ring, "life": 0.3})
@@ -721,10 +779,11 @@ func _cast_nova() -> void:
 	circle.hframes = 4
 	circle.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	circle.position = hero_pos
-	circle.modulate = Color(0.85, 0.75, 1.0)
+	circle.modulate = Color(0.55, 1.25, 0.45)
 	_fx.add_child(circle)
 	slashes.append({"node": circle, "life": 0.38, "frames": 4,
 		"max_life": 0.38, "grow_to": radius * 2.0 / 32.0})
+	_burst(hero_pos, Color(0.55, 0.95, 0.4), 16)
 	_shake = maxf(_shake, 3.0)
 
 
@@ -734,7 +793,8 @@ func _update_orbit(dt: float) -> void:
 		var blade := Sprite2D.new()
 		blade.texture = load(SHURIKEN_TEXTURE)
 		blade.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-		blade.scale = Vector2.ONE * 2.2
+		blade.modulate = Color(1.2, 1.2, 1.25) # tampa de panela de alumínio
+		blade.scale = Vector2.ONE * 2.6
 		_fx.add_child(blade)
 		_orbit_nodes.append(blade)
 	while _orbit_nodes.size() > count:
@@ -778,7 +838,7 @@ func _update_enemies(dt: float) -> void:
 		e["node"].position = e["pos"]
 		e["walk"] += dt * 8.0
 		_animate_walk(e["sprite"], hero_pos - e["pos"], e["walk"])
-		e["sprite"].modulate = Color(2.2, 2.2, 2.2) if e["flash"] > 0.0 \
+		e["sprite"].modulate = Color(3.0, 3.0, 3.0) if e["flash"] > 0.0 \
 			else (Color(1.25, 0.8, 0.8) if e["elite"] else Color.WHITE)
 		# Dano por contato (estilo Vampire Survivors).
 		if e["hit_cooldown"] <= 0.0 \
@@ -803,11 +863,17 @@ func _damage_hero(amount: float) -> void:
 func _damage_enemy(e: Dictionary, amount: float, knockback: Vector2) -> void:
 	if not enemies.has(e):
 		return
+	var crit := rng.randf() < crit_chance
+	if crit:
+		amount *= CRIT_MULTIPLIER
 	e["hp"] -= amount
-	e["flash"] = 0.09
+	e["flash"] = 0.13 # blink branco ao tomar dano
 	e["kb"] += knockback
+	var style := damage_popup_style(amount, crit)
 	_popup(e["pos"] + Vector2(rng.randf_range(-8, 8), -34),
-		str(int(round(amount))), Color(1, 0.95, 0.75), 17)
+		str(int(round(amount))) + ("!" if crit else ""), style[0], style[1])
+	if crit:
+		_play_sfx("hit", rng.randf_range(1.4, 1.6))
 	if e["hp"] <= 0.0:
 		_kill_enemy(e)
 
@@ -822,6 +888,8 @@ func _kill_enemy(e: Dictionary) -> void:
 	if e["elite"]:
 		_shake = maxf(_shake, 6.0)
 		_drop_pickup("xp", e["pos"] + Vector2(-14, 0), 8)
+		if not enemies.any(func(other: Dictionary) -> bool: return other["elite"]):
+			_set_music_mode("normal")
 	e["node"].queue_free()
 
 
@@ -881,7 +949,7 @@ func _gain_xp(amount: int) -> void:
 
 func _open_levelup() -> void:
 	state = RunState.LEVELUP
-	_play_sfx("levelup", 1.0)
+	_play_levelup_sfx()
 	_burst(hero_pos, Color(1, 0.9, 0.4), 22)
 	# Remove na hora (não queue_free): botões antigos ainda no container no
 	# mesmo frame apertam os novos, o autowrap explode a altura mínima e o
@@ -905,10 +973,10 @@ func _open_levelup() -> void:
 		b.pressed.connect(func() -> void: _choose_upgrade(id))
 		_levelup_box.add_child(b)
 	_levelup_panel.visible = true
-	# Painel sempre do mesmo tamanho, centrado: volta ao mínimo a cada
-	# abertura em vez de guardar o tamanho que um layout anterior deixou.
-	_levelup_panel.size = _levelup_panel.get_combined_minimum_size()
-	_levelup_panel.position = -_levelup_panel.size / 2.0
+	# Painel sempre do mesmo tamanho e centrado de verdade a cada abertura:
+	# âncoras no centro + offsets simétricos, sem depender de position/size
+	# (que brigavam com as âncoras e jogavam o painel para o canto).
+	_center_panel(_levelup_panel, _levelup_panel.get_combined_minimum_size())
 	_update_hud()
 
 
@@ -976,6 +1044,8 @@ func apply_upgrade(id: String) -> void:
 			magnet_radius *= 1.45
 		"range":
 			attack_range *= 1.22
+		"crit":
+			crit_chance = minf(crit_chance + 0.08, 0.60)
 		"arrows":
 			arrows_level += 1
 		"nova":
@@ -1067,6 +1137,7 @@ func _update_fx(dt: float) -> void:
 
 func _end_run() -> void:
 	state = RunState.GAMEOVER
+	_set_music_mode("normal")
 	_burst(hero_pos, Color(1, 0.85, 0.4), 30)
 	_expedition_state().coins_total += coins_run
 	_expedition_state().total_kills += kills
@@ -1083,6 +1154,37 @@ func _end_run() -> void:
 	_update_hud()
 
 
+# Troca o tema com crossfade (elite aparece -> tema de elite; elite morre
+# ou run acaba -> tema normal; menu -> silêncio). Volume abaixo dos SFX.
+func _set_music_mode(mode: String) -> void:
+	_music_mode = mode
+	if mode != "off" and _music_players.has(mode):
+		var player: AudioStreamPlayer = _music_players[mode]
+		if not player.playing:
+			player.volume_db = -60.0
+			player.play()
+
+
+func _update_music(delta: float) -> void:
+	for mode in _music_players:
+		var player: AudioStreamPlayer = _music_players[mode]
+		var target := MUSIC_VOLUME_DB if mode == _music_mode else -60.0
+		player.volume_db = move_toward(player.volume_db, target, delta * 28.0)
+		if target <= -60.0 and player.volume_db <= -59.0 and player.playing:
+			player.stop()
+
+
+func _play_levelup_sfx() -> void:
+	# Som de level up em duas camadas e mais alto que o SFX comum.
+	for entry in [["levelup", 1.0, -6.0], ["levelup_sparkle", 1.3, -11.0]]:
+		var player := _sfx_players[_sfx_index]
+		_sfx_index = (_sfx_index + 1) % _sfx_players.size()
+		player.stream = load(SFX[entry[0]])
+		player.pitch_scale = entry[1]
+		player.volume_db = entry[2]
+		player.play()
+
+
 func _play_sfx(key: String, pitch: float = 1.0) -> void:
 	if _sfx_cooldown > 0.0 and key != "levelup":
 		return
@@ -1091,6 +1193,7 @@ func _play_sfx(key: String, pitch: float = 1.0) -> void:
 	_sfx_index = (_sfx_index + 1) % _sfx_players.size()
 	player.stream = load(SFX[key])
 	player.pitch_scale = pitch
+	player.volume_db = -14.0
 	player.play()
 
 
@@ -1103,11 +1206,12 @@ func _update_hud() -> void:
 	var seconds := int(run_time) % 60
 	_status_label.text = "Nv.%d   %d:%02d   Kills %d   Moedas %d   HP %d/%d" % [
 		level, minutes, seconds, kills, coins_run, int(ceil(hp)), int(max_hp)]
-	var parts: Array[String] = ["Espada %d dmg / %.2fs" % [int(round(damage)), attack_interval]]
+	var parts: Array[String] = ["Papelão %d dmg / %.2fs · crit %d%%" % [
+		int(round(damage)), attack_interval, int(round(crit_chance * 100.0))]]
 	if arrows_level > 0:
-		parts.append("Flechas nv.%d" % arrows_level)
+		parts.append("Palitos nv.%d" % arrows_level)
 	if nova_level > 0:
-		parts.append("Nova nv.%d" % nova_level)
+		parts.append("Odor nv.%d" % nova_level)
 	if orbit_level > 0:
-		parts.append("Órbita nv.%d" % orbit_level)
+		parts.append("Tampas nv.%d" % orbit_level)
 	_build_label.text = " · ".join(parts)

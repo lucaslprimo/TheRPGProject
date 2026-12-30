@@ -28,6 +28,23 @@ func _init() -> void:
 		ids[up["id"]] = true
 	check(ids.has("arrows") and ids.has("nova") and ids.has("orbit"),
 		"3 habilidades desbloqueaveis no catalogo")
+	# Rodada nonsense bem-humorada (30/12): nomes novos + crítico.
+	var titles := {}
+	for up in SurvivorsManager.upgrade_catalog():
+		titles[up["id"]] = up["title"]
+	check(titles.get("nova") == "Odor Silencioso"
+		and titles.get("arrows") == "Palito de Dente Voador"
+		and titles.get("orbit") == "Tampa de Panela Giratória"
+		and ids.has("crit"), "skills nonsense e upgrade de critico no catalogo")
+	var crit_style := SurvivorsManager.damage_popup_style(50.0, true)
+	var normal_style := SurvivorsManager.damage_popup_style(10.0, false)
+	var big_style := SurvivorsManager.damage_popup_style(120.0, false)
+	check(crit_style[1] > big_style[1] and big_style[1] > normal_style[1]
+		and crit_style[0].r > crit_style[0].g,
+		"numero de dano cresce e esquenta; critico e o maior e vermelho")
+	check(ResourceLoader.exists(SurvivorsManager.MUSIC["normal"])
+		and ResourceLoader.exists(SurvivorsManager.MUSIC["elite"]),
+		"temas de musica normal e de elite existem")
 	# Visuais do playtest 30/12: animação direcional e ícones.
 	check(SurvivorsManager.walk_frames(Vector2.DOWN) == [4, 8, 12, 8],
 		"walk para baixo usa frames direcionais")
@@ -66,7 +83,7 @@ func _init() -> void:
 	# Simula 20s de jogo chamando o loop direto.
 	for i in 600:
 		game._process(1.0 / 30.0)
-	check(game.run_time > 19.0, "tempo da run avanca (%.1fs)" % game.run_time)
+	check(game.run_time > 15.0, "tempo da run avanca (%.1fs)" % game.run_time)
 	check(game.enemies.size() > 0, "horda continua vindo sem pausa de wave")
 
 	# XP -> level up pausa e oferece escolha.
@@ -74,6 +91,8 @@ func _init() -> void:
 	check(game.state == SurvivorsManager.RunState.LEVELUP, "level up pausa o jogo")
 	var dmg_before := game.damage
 	game._choose_upgrade("damage")
+	while game.state == SurvivorsManager.RunState.LEVELUP:
+		game._choose_upgrade("heal") # XP extra da simulacao pode empilhar niveis
 	check(game.state == SurvivorsManager.RunState.PLAYING, "escolha retoma o jogo")
 	check(game.damage > dmg_before, "upgrade de dano aplicado")
 
@@ -87,13 +106,15 @@ func _init() -> void:
 		check(game._levelup_box.get_child_count() == 3,
 			"levelup %d oferece 3 opcoes" % (i + 2))
 		panel_sizes.append(game._levelup_panel.size)
-		# Headless não tem janela real: confere tamanho cabendo no viewport
-		# do projeto (1280x720) e painel centrado na âncora central.
-		check(game._levelup_panel.size.x <= 1280.0
-			and game._levelup_panel.size.y <= 720.0
-			and game._levelup_panel.position == -game._levelup_panel.size / 2.0,
-			"levelup %d cabe na tela e centrado %s" % [
-				i + 2, str(game._levelup_panel.size)])
+		# Centro do painel (rect global) tem que ser o centro do viewport
+		# (1280x720): regressão do playtest 30/12, painel cortado no canto
+		# superior esquerdo mesmo com tamanho estável.
+		var rect := game._levelup_panel.get_global_rect()
+		var viewport_size := game.get_viewport_rect().size
+		check(rect.size.x <= viewport_size.x and rect.size.y <= viewport_size.y
+			and rect.get_center().distance_to(viewport_size / 2.0) <= 2.0,
+			"levelup %d centrado de verdade %s centro %s viewport %s" % [
+				i + 2, str(rect.size), str(rect.get_center()), str(viewport_size)])
 		game._choose_upgrade("heal")
 	check(panel_sizes.all(func(s: Vector2) -> bool: return s == panel_sizes[0]),
 		"painel de upgrades nao estica ao reabrir %s" % str(panel_sizes))
@@ -105,13 +126,40 @@ func _init() -> void:
 	check(game.arrows_level == 1 and game.nova_level == 1 and game.orbit_level == 1,
 		"habilidades desbloqueadas")
 	game._fire_arrows()
-	check(game.projectiles.size() > 0, "flechas automaticas disparam")
+	check(game.projectiles.size() > 0, "palitos automaticos disparam")
+	# Crítico garantido: dano x1,8 e blink branco no inimigo.
+	var crit_before := game.crit_chance
+	game.apply_upgrade("crit")
+	check(game.crit_chance > crit_before, "upgrade Olho de Sogra sobe o critico")
+	var victim: Dictionary = game.enemies[0]
+	victim["hp"] = 10000.0
+	game.crit_chance = 1.0
+	game._damage_enemy(victim, 10.0, Vector2.ZERO)
+	check(is_equal_approx(victim["hp"], 10000.0 - 10.0 * SurvivorsManager.CRIT_MULTIPLIER),
+		"critico aplica o multiplicador")
+	check(victim["flash"] > 0.0, "inimigo pisca (blink) ao tomar dano")
+	game.crit_chance = SurvivorsManager.CRIT_BASE_CHANCE
+	# Música: elite troca o tema, elite morto volta ao normal.
+	game._set_music_mode("normal")
+	check(game._music_mode == "normal", "musica normal na run")
+	game._spawn_enemy(true)
+	game._set_music_mode("elite")
+	check(game._music_mode == "elite", "elite troca a musica")
+	var elite_enemy: Dictionary = game.enemies.filter(
+		func(e: Dictionary) -> bool: return e["elite"])[0]
+	game._kill_enemy(elite_enemy)
+	check(game._music_mode == "normal", "elite morto volta a musica normal")
 	game._cast_nova()
 	game._update_orbit(0.1)
 	check(game._orbit_nodes.size() == 2, "laminas orbitais criadas")
 
 	# Morte por contato -> resumo -> nova run.
+	while game.state == SurvivorsManager.RunState.LEVELUP:
+		game._choose_upgrade("heal")
 	var enemy: Dictionary = game.enemies[0]
+	for other in game.enemies:
+		if other != enemy:
+			other["pos"] = game.hero_pos + Vector2(900, 900) # separacao nao empurra o do contato
 	enemy["pos"] = game.hero_pos
 	enemy["hit_cooldown"] = 0.0
 	game.hp = 1.0

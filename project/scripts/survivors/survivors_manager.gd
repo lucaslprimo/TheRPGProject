@@ -13,24 +13,20 @@ const ARENA := Rect2(-1200, -800, 2400, 1600)
 const OLD_MODES_SCENE := "res://project/scenes/ExpeditionLoop.tscn"
 const HERO_TEXTURE := "res://project/assets/Characters/Knight/SpriteSheet.png"
 const ARROW_TEXTURE := "res://project/assets/Projectile/Arrow.png"
-const ENEMY_TEXTURES := {
-	"skeleton": "res://project/assets/Characters/Skeleton/SpriteSheet.png",
-	"demon": "res://project/assets/Characters/DemonGreen/SpriteSheet.png",
-	"spirit": "res://project/assets/Characters/Spirit/SpriteSheet.png",
-	"brute": "res://project/assets/Characters/DemonRed/SpriteSheet.png",
-}
-# Variedade de skins por fase (playtest 30/12): conforme o tempo de run
-# avança, skins novas entram no sorteio de cada tipo para dar novidade.
-const ENEMY_SKINS := {
-	"skeleton": [
-		[0.0, "Skeleton"], [240.0, "SkeletonDemon"], [480.0, "RobotGrey"]],
-	"demon": [
-		[0.0, "DemonGreen"], [180.0, "Vampire"], [420.0, "Tengu"]],
-	"spirit": [
-		[0.0, "Spirit"], [300.0, "SorcererBlack"], [540.0, "NinjaDark"]],
-	"brute": [
-		[0.0, "DemonRed"], [360.0, "GladiatorBlue"], [600.0, "Monk2"]],
-}
+# Skins de inimigo: todas as pastas de Characters com SpriteSheet 64x112
+# (mesma folha/animações), 82 no total. Fora: Knight (é o herói), Child e
+# OldWoman (sheet 64x32, sem as linhas de animação) e SamuraiRed (sem
+# SpriteSheet.png). Entram por fases: 24 desde o início, +10 a cada 90s,
+# última leva aos 540s — variedade cedo e novidade ao longo da run.
+const ENEMY_SKINS := [
+	[0.0, "Boy"], [0.0, "OldMan"], [0.0, "Hunter"], [0.0, "Sultan"], [0.0, "NinjaDark"], [0.0, "DemonGreen"], [0.0, "RobotGrey"], [0.0, "MaskGoldRacoon"], [0.0, "Villager5"], [0.0, "NinjaYellow"], [0.0, "GoldStatue"], [0.0, "Spirit"], [0.0, "NinjaBlue2"], [0.0, "Caveman"], [0.0, "RobotCamouflage"], [0.0, "ManGreen"], [0.0, "Villager3"], [0.0, "NinjaRed"], [0.0, "Flam"], [0.0, "SorcererBlack"], [0.0, "MonkeyBoxerRed"], [0.0, "Cavegirl"], [0.0, "RedGladiator"], [0.0, "LionOrange"],
+	[90.0, "Villager"], [90.0, "NinjaMageOrange"], [90.0, "FighterRed"], [90.0, "Skeleton"], [90.0, "Monkey"], [90.0, "CaveLion"], [90.0, "Pig"], [90.0, "Lion"], [90.0, "Tengu2"], [90.0, "NinjaGreen"],
+	[180.0, "EggGirl"], [180.0, "Shaman"], [180.0, "Monk"], [180.0, "CamouflageGreen"], [180.0, "OldMan2"], [180.0, "Inspector"], [180.0, "Sultan2"], [180.0, "NinjaEskimo"], [180.0, "DemonRed"], [180.0, "Samurai"],
+	[270.0, "MaskRacoon"], [270.0, "Woman"], [270.0, "Noble"], [270.0, "GreenPig"], [270.0, "Statue"], [270.0, "NinjaBomb"], [270.0, "Caveman2"], [270.0, "RobotGreen"], [270.0, "MaskFrog"], [270.0, "Villager4"],
+	[360.0, "NinjaRed2"], [360.0, "GladiatorBlue"], [360.0, "SorcererOrange"], [360.0, "NinjaBlue"], [360.0, "Cavegirl2"], [360.0, "RedNinja3"], [360.0, "LionYellow"], [360.0, "Villager2"], [360.0, "NinjaMasked"], [360.0, "FighterWhite"],
+	[450.0, "SkeletonDemon"], [450.0, "MonkeyBoxerBlue"], [450.0, "CaveLion2"], [450.0, "Princess"], [450.0, "LionBoy"], [450.0, "Vampire"], [450.0, "NinjaMageBlack"], [450.0, "Eskimo"], [450.0, "ShamanLion"], [450.0, "Monk2"],
+	[540.0, "CamouflageRed"], [540.0, "OldMan3"], [540.0, "KnightGold"], [540.0, "Tengu"], [540.0, "NinjaGray"], [540.0, "EggBoy"], [540.0, "SamuraiBlue"], [540.0, "Master"],
+]
 const SLASH_TEXTURE := "res://project/assets/fx/SlashCurved.png"
 const NOVA_TEXTURE := "res://project/assets/Magic/Circle/SpriteSheetWhite.png"
 const SHURIKEN_TEXTURE := "res://project/assets/Projectile/Shuriken.png"
@@ -60,7 +56,7 @@ const SFX := {
 	"levelup": "res://project/assets/audio/sfx/Magic & Skill/Heal.wav",
 	"coin": "res://project/assets/audio/sfx/Jump & Bounce/Bounce.wav",
 }
-const MAX_ALIVE := 90
+const MAX_ALIVE := 110
 
 enum RunState { MENU, PLAYING, LEVELUP, GAMEOVER }
 
@@ -139,20 +135,23 @@ static func xp_needed(for_level: int) -> int:
 	return 5 + (for_level - 1) * 4 + int(pow(maxi(for_level - 3, 0), 1.6))
 
 
+# Dificuldade (playtest 30/12, Lucas chegou ao nível 53 e pediu um pouco
+# mais difícil): horda um pouco mais densa e HP/dano escalando mais rápido,
+# pressão maior no meio/fim da run sem tirar a sensação de poder da build.
 static func spawn_interval(at_time: float) -> float:
-	return clampf(1.25 - at_time * 0.0032, 0.24, 1.25)
+	return clampf(1.15 - at_time * 0.0038, 0.20, 1.15)
 
 
 static func spawn_batch(at_time: float) -> int:
-	return 1 + int(at_time / 75.0)
+	return 1 + int(at_time / 60.0)
 
 
 static func enemy_hp_scale(at_time: float) -> float:
-	return 1.0 + at_time / 68.0
+	return 1.0 + at_time / 55.0
 
 
 static func enemy_damage_scale(at_time: float) -> float:
-	return 1.0 + at_time / 110.0
+	return 1.0 + at_time / 90.0
 
 
 static func upgrade_catalog() -> Array[Dictionary]:
@@ -523,7 +522,7 @@ func _spawn_enemy(elite: bool = false) -> void:
 	enemies.append({
 		"node": node, "sprite": sprite, "kind": kind, "pos": pos,
 		"hp": hp_value, "max_hp": hp_value,
-		"speed": base["speed"] * rng.randf_range(0.88, 1.12) * (1.0 + minf(run_time / 650.0, 0.45)),
+		"speed": base["speed"] * rng.randf_range(0.88, 1.12) * (1.0 + minf(run_time / 550.0, 0.5)),
 		"dmg": base["dmg"] * enemy_damage_scale(run_time) * (1.4 if elite else 1.0),
 		"xp": base["xp"] * (12 if elite else 1), "radius": base["r"] * (1.9 if elite else 1.0),
 		"kb": Vector2.ZERO, "flash": 0.0, "hit_cooldown": 0.0,
@@ -531,9 +530,11 @@ func _spawn_enemy(elite: bool = false) -> void:
 	})
 
 
-func _enemy_skin(kind: String) -> String:
+# Skin sorteada entre as já desbloqueadas pelo tempo de run (o tipo do
+# inimigo define status, não a aparência).
+func _enemy_skin(_kind: String) -> String:
 	var unlocked: Array = []
-	for entry in ENEMY_SKINS[kind]:
+	for entry in ENEMY_SKINS:
 		if run_time >= entry[0]:
 			unlocked.append(entry[1])
 	var skin: String = unlocked[rng.randi() % unlocked.size()]
@@ -882,7 +883,11 @@ func _open_levelup() -> void:
 	state = RunState.LEVELUP
 	_play_sfx("levelup", 1.0)
 	_burst(hero_pos, Color(1, 0.9, 0.4), 22)
+	# Remove na hora (não queue_free): botões antigos ainda no container no
+	# mesmo frame apertam os novos, o autowrap explode a altura mínima e o
+	# painel estica para fora da tela sem nunca encolher (bug playtest 30/12).
 	for child in _levelup_box.get_children():
+		_levelup_box.remove_child(child)
 		child.queue_free()
 	var catalog := upgrade_catalog()
 	catalog.shuffle()
@@ -896,16 +901,51 @@ func _open_levelup() -> void:
 		elif up["id"] == "orbit" and orbit_level > 0:
 			title += " nv.%d" % (orbit_level + 1)
 		var id: String = up["id"]
-		var b := _button("%s\n\n%s" % [title, up["desc"]], 17)
-		if UPGRADE_ICONS.has(id):
-			b.icon = load(UPGRADE_ICONS[id])
-			b.expand_icon = true
-		b.custom_minimum_size = Vector2(280, 150)
-		b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		var b := _upgrade_card(id, title, up["desc"])
 		b.pressed.connect(func() -> void: _choose_upgrade(id))
 		_levelup_box.add_child(b)
 	_levelup_panel.visible = true
+	# Painel sempre do mesmo tamanho, centrado: volta ao mínimo a cada
+	# abertura em vez de guardar o tamanho que um layout anterior deixou.
+	_levelup_panel.size = _levelup_panel.get_combined_minimum_size()
+	_levelup_panel.position = -_levelup_panel.size / 2.0
 	_update_hud()
+
+
+# Cartão de upgrade: ícone em cima, título e descrição embaixo, tudo dentro
+# do botão com tamanho fixo — sem depender do layout ícone+texto do Button.
+func _upgrade_card(id: String, title: String, desc: String) -> Button:
+	var b := Button.new()
+	b.custom_minimum_size = Vector2(280, 190)
+	var box := VBoxContainer.new()
+	box.set_anchors_preset(Control.PRESET_FULL_RECT)
+	box.offset_left = 14
+	box.offset_top = 12
+	box.offset_right = -14
+	box.offset_bottom = -12
+	box.add_theme_constant_override("separation", 8)
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	b.add_child(box)
+	if UPGRADE_ICONS.has(id):
+		var icon := TextureRect.new()
+		icon.texture = load(UPGRADE_ICONS[id])
+		icon.custom_minimum_size = Vector2(56, 56)
+		icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		box.add_child(icon)
+	var title_label := _label(title, 20)
+	title_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	title_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.add_child(title_label)
+	var desc_label := _label(desc, 15)
+	desc_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	desc_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	desc_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.add_child(desc_label)
+	return b
 
 
 func _choose_upgrade(id: String) -> void:

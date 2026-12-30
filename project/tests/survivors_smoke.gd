@@ -41,6 +41,16 @@ func _init() -> void:
 				or not ResourceLoader.exists(SurvivorsManager.UPGRADE_ICONS[up["id"]]):
 			icons_ok = false
 	check(icons_ok, "todo upgrade tem icone existente")
+	# Skins de inimigo: todas as pastas compatíveis, sheets existentes.
+	var skins_ok := SurvivorsManager.ENEMY_SKINS.size() >= 80
+	var seen_skins := {}
+	for entry in SurvivorsManager.ENEMY_SKINS:
+		seen_skins[entry[1]] = true
+		if not ResourceLoader.exists(
+				"res://project/assets/Characters/%s/SpriteSheet.png" % entry[1]):
+			skins_ok = false
+	check(skins_ok and seen_skins.size() == SurvivorsManager.ENEMY_SKINS.size(),
+		"%d skins de inimigo unicas com sheet existente" % seen_skins.size())
 
 	# Cena + run.
 	var scene: PackedScene = load("res://project/scenes/SurvivorsLoop.tscn")
@@ -66,6 +76,27 @@ func _init() -> void:
 	game._choose_upgrade("damage")
 	check(game.state == SurvivorsManager.RunState.PLAYING, "escolha retoma o jogo")
 	check(game.damage > dmg_before, "upgrade de dano aplicado")
+
+	# Janela de upgrades abre igual toda vez (bug playtest 30/12: a partir
+	# da 2ª abertura o painel esticava e texto/ícone saíam da tela).
+	var panel_sizes: Array[Vector2] = []
+	for i in 4:
+		game._gain_xp(SurvivorsManager.xp_needed(game.level))
+		await process_frame
+		await process_frame
+		check(game._levelup_box.get_child_count() == 3,
+			"levelup %d oferece 3 opcoes" % (i + 2))
+		panel_sizes.append(game._levelup_panel.size)
+		# Headless não tem janela real: confere tamanho cabendo no viewport
+		# do projeto (1280x720) e painel centrado na âncora central.
+		check(game._levelup_panel.size.x <= 1280.0
+			and game._levelup_panel.size.y <= 720.0
+			and game._levelup_panel.position == -game._levelup_panel.size / 2.0,
+			"levelup %d cabe na tela e centrado %s" % [
+				i + 2, str(game._levelup_panel.size)])
+		game._choose_upgrade("heal")
+	check(panel_sizes.all(func(s: Vector2) -> bool: return s == panel_sizes[0]),
+		"painel de upgrades nao estica ao reabrir %s" % str(panel_sizes))
 
 	# Habilidades automáticas.
 	game.apply_upgrade("arrows")
